@@ -20,7 +20,8 @@ so prefer the simplest thing that plays well.
 ## Hard rules
 - Write only inside this folder. Anything outside it (e.g. old projects) is read-only.
 - Respect approval gates: when the user says "stop and wait", finish the current step, report, and stop. Do not start the next phase on your own.
-- `docs/DESIGN.md` is approved (2026-12-03), except the objective list (§9), which the user is still reviewing: keep objectives data-driven and don't polish objective-specific content until it is confirmed.
+- `Claude Code outputs/` belongs to the user (their saved answers). It is gitignored. Never read, edit, move or delete anything in it.
+- `docs/DESIGN.md` is approved in full (v0.3, 2026-12-03). Objectives stay data-driven (timings, assists and buzzers in data files).
 - No commits or pushes unless asked. Never commit secrets: API keys (e.g. Blender MCP integrations) live in env vars or Blender preferences, never in the repo.
 - New dependency → one line saying why, in the prompt log or the handoff.
 
@@ -79,7 +80,7 @@ so prefer the simplest thing that plays well.
 - Major = starts or changes a phase, makes a design/tech decision, produces a deliverable, or uses a notable tool
   (Blender MCP, subagents, web research). Small follow-ups: fold into the next entry or skip.
 - Append-only. Corrections go in a new entry.
-- `docs/ai-workflow/` and `handoffs/` are **gitignored** (user's choice, 2026-12-03), so they stay local. Before submission, ask the user whether to publish the log.
+- `docs/ai-workflow/` and `handoffs/` are **gitignored** (user's choice, 2026-12-03), so they stay local. Near the end, a cleaned summary gets published (user's plan); ask before publishing anything.
 - Third-party assets and their licenses go in `docs/CREDITS.md` (CC0 only).
 
 ## Requirements (binding, from the brief)
@@ -109,6 +110,7 @@ taxi-driver-prototype/
 ├── .gitignore
 ├── .mcp.json                               # Blender MCP server (project scope, no secrets)
 ├── *.pdf                                   # the brief (source of truth) — gitignored
+├── Claude Code outputs/                    # the user's own files — gitignored, never touch
 ├── docs/
 │   ├── DESIGN.md                           # design + performance budget
 │   └── ai-workflow/prompt-log.md           # prompt log — gitignored, local only
@@ -119,8 +121,8 @@ taxi-driver-prototype/
 | Item | Status |
 |---|---|
 | Brief summary, CLAUDE.md, handoffs/, prompt log | DONE |
-| docs/DESIGN.md | APPROVED v0.2 (objectives §9 under user review) |
-| Git repo | DONE: local repo on `main`, first commit, no remote |
+| docs/DESIGN.md | APPROVED v0.3 (including objectives §9) |
+| Git repo | DONE: local repo on `main`, no remote |
 | Blender 5.3 + MCP for Blender add-on | Add-on installed and answering on port 9876 |
-| Claude Code ↔ Blender MCP | FAILED on 2026-12-03: `uvx` not on Claude Code's PATH. Fix: restart the terminal, then check `/mcp` |
+| Claude Code ↔ Blender MCP | CONNECTED 2026-12-03: `get_scene_info` via MCP returns the default scene |
 | Game code / assets | NOT STARTED: wait for the user's go |

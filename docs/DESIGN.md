@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v0.2 · 2026-12-03 · **approved**, except the objective list (§9), which the user is still reviewing. Decisions: §15; changes: Changelog.
+> v0.3 · 2026-12-03 · **approved in full** (§9 objectives approved after review, with timing-safety changes). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -8,7 +8,7 @@
 | Scoring area (weight) | Design answer |
 |---|---|
 | Feel (35%) | Build and tune the car before anything else: arcade controller, strong juice, free roam always available. If driving around an empty town isn't fun, nothing else matters. |
-| Intro & objectives (25%) | A ~50 s scripted intro with first input at ~4 s. 10 objectives of 30–90 s, built as data on top of one ride system. Lengths are **measured in-game**, not guessed (§11). |
+| Intro & objectives (25%) | A ~45 s scripted intro with first input at ~4 s. 10 objectives of 30–90 s, built as data on top of one ride system, with soft assists at ~75 s and a graceful end at 90 s so even slow players stay in range. Lengths are **measured in-game** and logged, not guessed (§11). |
 | Core loop (20%) | Enter/exit, a ride, a tip and a purchase all happen within the first ~3 minutes. |
 | Stability (10%) | No hard fail states, a reset for every situation, and a perf budget checked on a real phone (§10, §12). |
 | AI workflow (10%) | Claude Code with `CLAUDE.md`, handoffs and a prompt log; Blender MCP for assets. |
@@ -172,7 +172,7 @@ In order of impact:
 
 ## 8. Intro: the first 60 seconds
 
-**Target:** ~50 s in total, with the first input at ~4 s (the brief allows ≤ 15 s and ≤ 60 s).
+**Target:** ~45 s in total, with the first input at ~4 s (the brief allows ≤ 15 s and ≤ 60 s).
 
 - **Loading counts:** the 15 s clock effectively starts when the page opens (see the load budget in §12).
 - **It can't run long:** distances are short and the street is fixed, so the intro only overruns if the player stops playing.
@@ -182,46 +182,85 @@ In order of impact:
 | 0–3 s | The camera glides down over the sunny town to the driver standing by a yellow cab; the title fades in. A tap skips. | Watches | Tone: cosy, bright |
 | ~3 s | An animated hand appears: "Drag to walk". Input unlocks. | **First input (~4 s)** | Joystick |
 | 4–9 s | Walk ~4 m to the cab. The ring fills and you hop in: door thunk, engine starts, the camera pulls back. | Walks, stands close | R1 enter with progress cue |
-| 9–20 s | "Drag to drive." A gentle curve with a trail of coins invites the first turns. | Drives | Steering, speed |
-| 20–26 s | A passenger waves at the corner ahead (hail icon). Hint: "Let go to stop". | Releases near them | R2 stop to accept |
-| 26–42 s | The route line appears. Drive ~1.5 blocks to the bakery and stop in the glowing zone. | Follows the line | R2 route guidance, drop-off |
-| 42–48 s | Coin burst: "+$15 fare, +$5 tip". The money counter appears. | Sees the reward | Cash and tips exist |
-| 48–55 s | A card reads "Earn fares. Earn tips. Upgrade your cab." O1 starts. | Taps, or waits 3 s | Sets the goal |
+| 9–16 s | "Drag to drive." A short gentle curve (~7 s) with a trail of coins invites the first turns. | Drives | Steering, speed |
+| 16–21 s | A passenger waves at the corner ahead (hail icon). Hint: "Let go to stop". | Releases near them | R2 stop to accept |
+| 21–36 s | The route line appears. Drive ~1.5 blocks to the bakery and stop in the glowing zone. | Follows the line | R2 route guidance, drop-off |
+| 36–41 s | Coin burst: "+$15 fare, +$5 tip". The money counter appears. | Sees the reward | Cash and tips exist |
+| 41–44 s | A card reads "Earn fares. Earn tips. Upgrade your cab." It **auto-advances after 3 s** (a tap skips); O1 starts. | Taps, or waits | Sets the goal |
 
 - **Idle hints:**
   - If there's no input by 8 s, the hand hint pulses bigger.
   - If the player stalls at any step, that step's hint repeats every 5 s.
+- **60 s guard (brief's hard cap):** from ~45 s, stalled beats get help: the passenger walks to the cab, and the drop-off zone grows toward the cab. Only a player who stops touching the screen can push the intro past 60 s, and idle time is logged separately (§11).
 - **No walls of text:** icons, an animated hand, and at most 4 words per hint.
 
-## 9. Objectives (draft: 10, ~10–11 min target)
+## 9. Objectives (10, ~10–11 min target)
 
-> **Status:** kept as drafted. The user is reviewing this list separately, so objectives stay data-driven and objective-specific polish waits for confirmation.
-> **Proposal for that review:** O5 (Thrill Seeker) introduces the Brake/handbrake button with a one-time hint.
+> **Status:** approved 2026-12-03 after the user's review (changes: timing safety, O2 on-foot nets, O6 cargo, O7 showcase drive, timing logger). Objective content can now be polished.
 
-**One shared ride system.** All 10 objectives use it, changing only:
+**One shared ride system.** All 10 objectives use it, changing only data:
 
 - passenger type
 - tip rule
 - spawn points
-- timer
+- timer, assist and buzzer settings
 
 Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside the time budget.
 
 | # | Name | Target (range) | Teaches | Variety hook | Done when |
 |---|---|---|---|---|---|
 | O1 | **Find a Fare** | 45 s (35–60) | **Searching:** hail icons, edge arrows, choosing a passenger | First free choice; open search | 1 ride delivered |
-| O2 | **Lost & Found** | 40 s (30–50) | **Exit when stopped**, walking, getting back in (the ring again) | On-foot segment, no ride | The O1 passenger's forgotten scarf is walked into the car-free park to its owner; you're back in the cab |
+| O2 | **Lost & Found** | 40 s (30–50) | **Exit when stopped**, walking, getting back in (the ring again) | On-foot segment, no ride. A **"back to cab" arrow** shows once the scarf is handed over; **Call cab** appears after ~10 s away from the cab | The O1 passenger's forgotten scarf is walked into the car-free park to its owner; you're back in the cab |
 | O3 | **First Upgrade** | 45 s (35–55) | **Spending:** drive to the garage, buy Engine Lv1 (coupon), try it on a straight with a speed gate | Shop, then an immediate "feel the difference" moment | Upgrade bought and the speed gate passed |
 | O4 | **Late for the Wedding** | 60 s (45–75) | **Tips = speed:** a draining tip meter, par time, shortcuts through an alley/plaza | First time pressure | Delivered (tip scales with time; no fail) |
-| O5 | **Thrill Seeker** | 55 s (45–70) | **Drifting** (and the drift boost): the passenger tips per drift second ("Wheee!") | Style/skill; a route full of corners | Delivered |
-| O6 | **Handle With Care** | 60 s (45–75) | **Smooth driving:** bumps and hard brakes cost tip; a bit more traffic | Opposite of O4/O5: slow and gentle | Delivered |
-| O7 | **Make It Yours** | 40 s (30–50) | **Spending choice:** Engine Lv2, or Tires Lv1 + paint | Agency, self-expression (paint the cab) | Any purchase made |
+| O5 | **Thrill Seeker** | 55 s (45–70) | **Drifting** (and the drift boost): the passenger tips per drift second ("Wheee!"). A one-time hint introduces the **Brake/handbrake** button. | Style/skill; a route full of corners | Delivered |
+| O6 | **Handle With Care** | 60 s (45–75) | **Smooth driving:** bumps and hard brakes cost tip; a bit more traffic | Opposite of O4/O5: slow and gentle. A **wobbling cake box** on the back seat shows every rough move (see below) | Delivered |
+| O7 | **Make It Yours** | 40 s (30–50) | **Spending choice:** Engine Lv2, or Tires Lv1 + paint | Agency, self-expression (paint the cab), then a short **showcase drive** along the seafront road to a photo spot | Purchase made and showcase drive finished |
 | O8 | **Rush Hour** | 90 s (fixed) | **Loop efficiency:** chain fares; passengers spawn close; a streak multiplier on tips | Score attack, time-boxed | The 90 s timer ends (goal $60; bonus scales, never fails) |
 | O9 | **Carpool** | 75 s (60–90) | **Multi-stop routing:** two friends, two destinations, you pick the order | Planning / decision | Both dropped off |
-| O10 | **The Big Fare** | 90 s (75–90) | **Mastery check:** a VIP across town to the harbor at sunset, mixing speed, drift and careful sections | Spectacle: new area, sunset light, finale confetti | Delivered → end-of-shift summary → free roam |
+| O10 | **The Big Fare** | 75 s (60–90) | **Mastery check:** a VIP across town to the harbor at sunset, mixing speed, drift and careful sections | Spectacle: new area, sunset light, finale confetti | Delivered → end-of-shift summary → free roam |
 
-- **Total target:** intro 0:50 + objectives 10:00 = **~10:50**.
+O10's target moved from 90 s to 75 s, so a first-time player finishes the finale themselves instead of reaching the 90 s buzzer.
+
+### Timing safety: every objective lands in 30–90 s
+
+All timings use **active play time** (paused time excluded, §11). Values live in the objective data, not in code.
+
+- **Soft assist at ~75 s:** a per-objective nudge that makes finishing easier without taking control (table below). It never pays less than normal.
+- **Graceful end at 90 s:** the objective completes on its own with a friendly line, never a fail screen:
+  - **Ride objectives (O1, O4–O6, O9, O10):** the passenger says "This is close enough!" and steps out at the cab's position. They pay the full fare plus whatever tip is left on the meter.
+  - **O8:** the 90 s buzzer is the normal end. A ride in progress at the buzzer **auto-completes with pro-rata pay**: fare × (route distance driven ÷ route length), plus the tip earned so far.
+  - **O2:** the scarf owner takes the scarf wherever the player is, and the driver hops into the cab (which pulls up next to them).
+  - **O3:** if nothing was bought, the coupon's Engine Lv1 is applied for free; the speed gate counts as passed.
+  - **O7:** if nothing was bought, a "Maybe later!" line closes it (the garage stays open in free roam); the showcase drive counts as finished.
+- **30 s floor for O2, O3 and O7:** guaranteed by layout, not by waiting. The fastest possible route (walk speed or the upgraded top speed, straight lines, no shop time) must take ≥ 30 s. A Vitest check computes this from the map and tuning config, so a tuning change can't silently break it.
+  - **O2:** the park entrance and the scarf owner are placed far enough from the cab stop.
+  - **O3:** garage drive + speed-gate straight.
+  - **O7:** purchase + the showcase drive (~15–20 s along the seafront to a photo spot, which also shows off the new paint or speed).
+
+| # | Soft assist at ~75 s |
+|---|---|
+| O1 | The nearest waiting passenger walks to the curb ahead of the cab; their edge arrow pulses. |
+| O2 | The scarf owner walks toward the player; the cab arrow pulses (Call cab is already available). |
+| O3 | Garage and gate arrows pulse; the shop highlights the coupon purchase. |
+| O4 | The route line shows the shortcut in bold. |
+| O5 | Corners on the route light up, and the Brake hint repeats: "Hold Brake in the turn". |
+| O6 | The cake box stops losing slices (wobble stays visible); the drop-off zone grows. |
+| O7 | The shop highlights the cheapest option; the photo spot arrow pulses. |
+| O8 | "Last call!": one final passenger spawns right next to the cab. |
+| O9 | The route line picks the nearer stop first. |
+| O10 | The route line switches to the shortest path; the drop-off zone grows. |
+
+### O6 cargo: the wobbling cake box
+
+- **What:** a pastel cake box (Blender MCP hero prop) on the cab's back seat, visible from the camera through an open sunroof cut into the cab model. It's scaled up slightly for readability.
+- **How it moves:** a damped spring on tilt and slide, driven by the same signals as the tip rule (lateral acceleration, hard braking, collisions). Gentle driving: a slight sway. Rough driving: it jolts and hops; past the slice-loss threshold it hops visibly, with a "−1 slice" pop and a squish sound.
+- **Why:** the player sees the cost of rough driving on the car itself, not only on a HUD meter.
+- **Cost:** one small mesh, no physics. It's visible during O6 only.
+
+- **Total target:** intro 0:45 + objectives 9:45 = **~10:30**.
   - First-time players run slower, so ~12–13 min is expected, inside the brief's 10–15 min.
+  - **Worst case:** every objective reaching the 90 s buzzer makes 15:45. The ~75 s assists are there so that doesn't happen; the logger (§11) will show it if it does.
 - **Pacing shape:**
   1. Hook (intro)
   2. Learn the loop (O1–O3)
@@ -244,13 +283,14 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
 - **Stuck detector:** if input is held but the car stays below 0.3 m/s against a collider for 2 s, it nudges into reverse automatically.
 - **Pause menu:** **Reset cab** puts the cab on the nearest road tile, facing along the road.
 - **On foot:**
-  - The cab always has an edge arrow.
-  - (*could*) A **Call cab** button brings it to the nearest road when you're more than ~60 m away.
+  - The cab always has a "back to cab" arrow (an edge arrow when off screen).
+  - A **Call cab** button appears after ~10 s away from the cab. It teleports the cab (short fade) to the nearest road tile next to the player; getting in still uses the ring. Used in O2 and everywhere else on foot.
 - **Passengers:**
   - An unreachable passenger respawns.
   - Boarding and drop-off cancel cleanly if you drive off mid-animation.
 - **Objectives:**
-  - No hard fails: timers only change tips, and O8 always ends at 90 s.
+  - No hard fails: timers only change tips.
+  - Every objective has a soft assist at ~75 s and a graceful end at 90 s (§9 Timing safety). O8 always ends at 90 s, auto-completing a ride in progress with pro-rata pay.
   - The first upgrade is guaranteed affordable.
 - **Lifecycle:**
   - The game pauses on `visibilitychange`/blur and resumes on tap.
@@ -262,11 +302,14 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
 
 ## 11. Measuring lengths (the brief says "measured")
 
-- **Objective timer:** records active play time per objective (paused time excluded), plus time-to-first-input and intro length.
+- **Timing logger** (a small module, pure logic, Vitest-tested):
+  - One row per segment: intro, O1–O10. Each row records start and end (run clock), **duration in active play time** (paused time excluded), paused time, and flags: assist fired (~75 s), graceful end at 90 s.
+  - Also records time-to-first-input and total run length.
+  - Rows are stored in `localStorage` per run, so a reload keeps finished rows.
 - **`?debug` overlay:**
   - Shows the live objective timer, FPS, frame ms, draw calls and triangles.
-  - Has "copy results as JSON" and "skip objective" buttons.
-  - Results are stored in `localStorage` per run.
+  - Shows the timing log as a live table; rows outside 30–90 s are highlighted.
+  - Buttons: **Copy as Markdown table** (pasted straight into the README / `docs/PLAYTEST.md`), **Copy as JSON**, and **Skip objective**. A skipped row is flagged so it can't pass as a measurement.
 - **`docs/PLAYTEST.md`:**
   - Holds real measurements from **≥ 3 full runs on a phone**.
   - At least one run is by someone who has never seen the game.
@@ -341,8 +384,9 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
   - The four tip types used by O1–O9.
   - Garage with 2 upgrades.
   - Intro and 10 objectives.
-  - Timers and the debug overlay.
-  - No-stuck safety nets.
+  - Timers, the timing logger and the debug overlay.
+  - No-stuck safety nets, including objective assists/graceful ends and Call cab.
+  - O6 wobbling cake box.
   - A perf pass on a real phone.
   - The GitHub Pages build.
 - **Should:**
@@ -352,7 +396,6 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
   - Music and sunset finale lighting.
 - **Could:**
   - Horn and near-miss bonus.
-  - Call cab.
   - Pedestrians dodging the cab.
   - Haptics.
   - A minimap.
@@ -374,7 +417,14 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
 2. **Controls (§4):** approved, with two additions:
    - a Brake/handbrake button for skill depth
    - keyboard support (WASD/arrows) for desktop reviewers
-3. **Objectives (§9):** kept as drafted; the user is reviewing them separately.
+3. **Objectives (§9):** approved after the user's review, with these changes:
+   - Timing safety: soft assist at ~75 s, graceful end at 90 s (O8: pro-rata pay for a ride in progress), a 30 s floor for O2/O3/O7 by layout (O7 gets a showcase drive).
+   - Intro tightened to ~45 s: ~7 s coin-trail drive, final card auto-advances after 3 s.
+   - O2: "back to cab" arrow and Call cab after ~10 s away (Call cab moved from Could to Must).
+   - O6: a visible wobbling cake box on the back seat.
+   - A timing logger with Markdown/JSON export (§11).
+   - O5 introduces the Brake/handbrake button (the proposal from v0.2).
+   - O10 target 90 → 75 s, so the finale isn't routinely ended by the buzzer.
 4. **Assets (§13):**
    - CC0-only kits (Kenney/Quaternius) for generic roads and props.
    - Blender MCP for the cab, characters and landmarks.
@@ -383,6 +433,13 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
 
 ## Changelog
 
+- **v0.3 · 2026-12-03**
+  - §9 approved; changes listed in §15.3. New §9 subsections: Timing safety, O6 cargo.
+  - §1 and §8: intro ~45 s, 60 s guard.
+  - §10: assists/graceful ends; Call cab.
+  - §11: timing logger and export.
+  - §14: Call cab and the cake box are Must.
+  - `CLAUDE.md`: design fully approved, `Claude Code outputs/` (user's, gitignored, never touched), Blender MCP connected.
 - **v0.2 · 2026-12-03**
   - **This file:** the decisions above.
     - §1 decision rule.
