@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Local-only working notes (kept out of the repo by choice)
+handoffs/
+docs/ai-workflow/
+
+# Task brief (kept local)
+/*.pdf
+
+# Personal Claude Code settings
+.claude/settings.local.json
+
+# Blender autosave/backup files and OS/editor noise
+*.blend1
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,126 @@
+# CLAUDE.md — Taxi Driver prototype (game prototyper task)
+
+## Project
+Cosy top-down taxi game for mobile, portrait, running in the browser: walk to the cab, drive passengers, spend fares on upgrades.
+This is a game prototyper task. The brief (a PDF in this folder, gitignored) is the source of truth;
+`docs/DESIGN.md` is the agreed design. Deliverable: a Git link (plus a playable URL). The brief expects ~8 hours of effort,
+so prefer the simplest thing that plays well.
+
+## Decision rule
+- When a choice is open, pick what makes the game better while still meeting every requirement in the brief exactly.
+- Features beyond the brief only after the core loop is polished and within the performance budget (DESIGN §12).
+- Protect Feel (35%) and Intro/objectives (25%) first; when time is short, cut elsewhere.
+
+## Session start
+1. This file loads automatically.
+2. Read **only the newest** file in `handoffs/` (filenames sort chronologically). Ignore older handoffs unless the user asks for one.
+3. No handoff yet? Read `docs/DESIGN.md` and the Status table below.
+4. Say in 1–2 lines where things stand and what you will do next, then proceed (or wait, if the handoff says a decision is pending).
+
+## Hard rules
+- Write only inside this folder. Anything outside it (e.g. old projects) is read-only.
+- Respect approval gates: when the user says "stop and wait", finish the current step, report, and stop. Do not start the next phase on your own.
+- `docs/DESIGN.md` is approved (2026-12-03), except the objective list (§9), which the user is still reviewing: keep objectives data-driven and don't polish objective-specific content until it is confirmed.
+- No commits or pushes unless asked. Never commit secrets: API keys (e.g. Blender MCP integrations) live in env vars or Blender preferences, never in the repo.
+- New dependency → one line saying why, in the prompt log or the handoff.
+
+## Communication
+- English, short. Result first, then details.
+- Say what you verified and how (typecheck, build, test, browser, real phone) and what you did not verify. Never report fps or objective durations that were not measured.
+- Ask only when blocked on a decision that is genuinely the user's. Otherwise pick a sensible default, state it in one line, and continue.
+- When there are options, recommend one with the reason; do not hand over a menu.
+- Design changes: propose first, then update `docs/DESIGN.md` once agreed.
+- Flag scope creep against the ~8 h budget early.
+- Don't comment on context-window usage; the user tracks it.
+
+## Effort levels (Pro plan)
+- **high** by default.
+- **xhigh** sparingly: car controller / feel tuning, intro design, hard bugs.
+- **medium** for simple tasks: copy and docs edits, renames, config tweaks, small mechanical changes.
+- Claude can't switch its own level. When a task clearly fits a different level than the current one, say so in one line at the start, so the user can switch with `/model`.
+- Subagents: set `effort` by the same rule (high by default, medium for searches and simple edits).
+
+## Code quality
+- TypeScript strict. No `any` without a comment saying why.
+- Small modules with one job. Tuning values (car handling, camera, economy, objective timings) live in config/data files, not as magic numbers in logic.
+- Per-frame code: no allocations (reuse vectors/objects), no DOM writes unless the value changed.
+- Stay inside the performance budget (DESIGN §12). After adding geometry, materials or per-frame work, check the `?debug` numbers.
+- Every game state has an exit: no stuck states (DESIGN §10).
+- Touch first; keep the keyboard/mouse fallback working.
+- Comments explain *why*. No commented-out code, no dead files.
+- Fix root causes. If you ship a workaround, say so and log it as a known bug in the next handoff.
+- Before calling anything done: typecheck and `npm run build` pass, no console errors on load, and the change was exercised in the browser.
+  Changes to controls, camera, feel or performance also need a real-phone check — or say clearly that it is still pending.
+- Reference brief IDs (R1–R4) and objective IDs (O1–O10) in commit messages, and in code comments where a module implements them.
+
+## Handoffs — `handoffs/`
+- **When:** whenever the user says they are switching or ending the session, or asks for a handoff. Offer one after a big milestone.
+- **Filename:** `handoffs/YYYY-MM-DD_HHMM_short-topic.md` (local time, 24 h). Name order = time order; the newest is the last one.
+- **At session start:** read only the newest handoff (see Session start).
+- **Self-contained:** the next session has only this file and the handoff. Use file paths, not "as discussed".
+- **Never edit an old handoff.** Corrections go in the next one.
+- **Template:**
+
+```markdown
+# Handoff YYYY-MM-DD HH:MM — <topic>
+## Done
+## Next (ordered; item 1 is where the next session starts)
+## Decisions (what + why)
+## Known bugs / risks
+## How to run / verify
+## Files touched
+## Waiting on the user
+```
+
+## AI workflow log — `docs/ai-workflow/`
+- Reviewers score "AI workflow" (10%); this log is the evidence.
+- Append one entry to `docs/ai-workflow/prompt-log.md` per **major** prompt: number, date, the prompt verbatim
+  (long pasted material may be trimmed, marked `[trimmed]`), a one-line outcome, and the tools used.
+- Major = starts or changes a phase, makes a design/tech decision, produces a deliverable, or uses a notable tool
+  (Blender MCP, subagents, web research). Small follow-ups: fold into the next entry or skip.
+- Append-only. Corrections go in a new entry.
+- `docs/ai-workflow/` and `handoffs/` are **gitignored** (user's choice, 2026-12-03), so they stay local. Before submission, ask the user whether to publish the log.
+- Third-party assets and their licenses go in `docs/CREDITS.md` (CC0 only).
+
+## Requirements (binding, from the brief)
+| ID | Requirement |
+|---|---|
+| R1 Core | Enter/leave the car: get in by standing close (with a progress cue); leave the cab when stopped |
+| R2 Core | Earn money: search for passengers, stop to accept them, route guidance, ride to destination, collect cash |
+| R3 Top priority | Feel: arcade, not sim. Easy to pick up, fun to master |
+| R4 Design | 10 objectives, 30–90 s each, **measured**, ~10–15 min total, teaching the basic loop |
+| Intro | First input within 15 s; whole intro ≤ 60 s |
+| Design / Controls | Casual, wide mobile audience, visually appealing, quality over quantity; intuitive, satisfying controls |
+| Platform | Mobile, portrait, web. Deliverable: Git link |
+
+Scoring: Feel 35% · Intro & objectives 25% · Core loop (enter/exit, rides, tips, spending) 20% · Stability (no stuck states, stable mobile fps) 10% · AI workflow 10%.
+
+## Tech stack (approved 2026-12-03 — DESIGN §2)
+Three.js (WebGL2) + Vite + strict TypeScript · custom arcade car controller, no physics engine · DOM/CSS HUD · thin Web Audio wrapper ·
+Vitest for pure logic · GitHub Pages for the playable build.
+Controls: floating joystick + Brake/handbrake button + keyboard (WASD/arrows) for desktop (DESIGN §4).
+Assets: `.glb`, optimized with gltf-transform. CC0-only kits (Kenney, Quaternius) for generic roads and props; Blender MCP for the cab,
+characters and landmarks; one shared palette and lighting setup (DESIGN §13).
+
+## Structure (update when it changes)
+```
+taxi-driver-prototype/
+├── CLAUDE.md                               # this file
+├── .gitignore
+├── .mcp.json                               # Blender MCP server (project scope, no secrets)
+├── *.pdf                                   # the brief (source of truth) — gitignored
+├── docs/
+│   ├── DESIGN.md                           # design + performance budget
+│   └── ai-workflow/prompt-log.md           # prompt log — gitignored, local only
+└── handoffs/                               # dated session handoffs — gitignored, local only
+```
+
+## Status
+| Item | Status |
+|---|---|
+| Brief summary, CLAUDE.md, handoffs/, prompt log | DONE |
+| docs/DESIGN.md | APPROVED v0.2 (objectives §9 under user review) |
+| Git repo | DONE: local repo on `main`, first commit, no remote |
+| Blender 5.3 + MCP for Blender add-on | Add-on installed and answering on port 9876 |
+| Claude Code ↔ Blender MCP | FAILED on 2026-12-03: `uvx` not on Claude Code's PATH. Fix: restart the terminal, then check `/mcp` |
+| Game code / assets | NOT STARTED: wait for the user's go |
