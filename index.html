@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#9fd3e6" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Taxi Driver</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <div id="frame">
+      <canvas id="game"></canvas>
+      <div id="hud">
+        <button id="btn-pause" class="hud-btn small" aria-label="Pause">II</button>
+        <div id="joystick" class="hidden"><div id="joystick-knob"></div></div>
+        <button id="btn-exit" class="hud-btn hidden" aria-label="Exit cab">EXIT</button>
+        <button id="btn-brake" class="hud-btn big hidden" aria-label="Brake">BRAKE</button>
+      </div>
+      <div id="pause" class="overlay hidden">
+        <div class="panel">
+          <h2>Paused</h2>
+          <button id="btn-resume" class="menu-btn">Resume</button>
+          <button id="btn-reset" class="menu-btn secondary">Reset cab</button>
+        </div>
+      </div>
+      <div id="rotate" class="overlay hidden">
+        <div class="panel"><div class="rotate-icon">&#x21bb;</div><p>Rotate your phone</p></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

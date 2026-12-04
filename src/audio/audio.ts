@@ -1,0 +1,167 @@
+/**
+ * Thin Web Audio wrapper (DESIGN §2): synthesized placeholders, no files, no library.
+ * Created on the first user gesture (iOS/Chrome autoplay rules). If Web Audio is missing or
+ * fails, every call is a no-op and the game runs silently (DESIGN §10).
+ */
+export class GameAudio {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
+
+  // Engine
+  private engineGain: GainNode | null = null;
+  private engineOscA: OscillatorNode | null = null;
+  private engineOscB: OscillatorNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  // Tire squeal
+  private skidGain: GainNode | null = null;
+  private skidFilter: BiquadFilterNode | null = null;
+
+  constructor() {
+    const unlock = (): void => {
+      this.init();
+      if (this.ctx?.state === 'suspended') void this.ctx.resume();
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true });
+    window.addEventListener('keydown', unlock, { capture: true });
+  }
+
+  get ready(): boolean {
+    return this.ctx !== null;
+  }
+
+  setPaused(paused: boolean): void {
+    if (!this.ctx) return;
+    if (paused) void this.ctx.suspend();
+    else void this.ctx.resume();
+  }
+
+  /**
+   * Per-frame engine and skid update. `speed01` is 0–1 of top speed, `throttle` the stick
+   * magnitude, `slip` 0–1. Uses setTargetAtTime only: no node creation per frame.
+   */
+  updateDriving(driving: boolean, speed01: number, throttle: number, slip: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.engineGain || !this.engineOscA || !this.engineOscB || !this.engineFilter) return;
+    const now = ctx.currentTime;
+    const base = 48 + speed01 * 110 + throttle * 14;
+    this.engineOscA.frequency.setTargetAtTime(base, now, 0.06);
+    this.engineOscB.frequency.setTargetAtTime(base * 0.5, now, 0.06);
+    this.engineFilter.frequency.setTargetAtTime(380 + speed01 * 1400 + throttle * 300, now, 0.08);
+    this.engineGain.gain.setTargetAtTime(driving ? 0.07 + throttle * 0.05 : 0, now, 0.12);
+    if (this.skidGain && this.skidFilter) {
+      this.skidGain.gain.setTargetAtTime(driving ? Math.min(1, slip) * 0.09 : 0, now, 0.05);
+      this.skidFilter.frequency.setTargetAtTime(900 + slip * 600, now, 0.05);
+    }
+  }
+
+  /** Soft "boing" for bumps: pitch falls, louder for harder hits. */
+  bump(strength01: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.18);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.12 + strength01 * 0.2, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    osc.connect(g).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
+  /** Car door thunk (enter/exit). */
+  door(): void {
+    this.noiseBurst(0.09, 'lowpass', 500, 0.3);
+  }
+
+  /** Drift-boost whoosh. */
+  boost(strength01: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 1.2;
+    f.frequency.setValueAtTime(600, now);
+    f.frequency.exponentialRampToValueAtTime(2600, now + 0.35);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.1 + strength01 * 0.12, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(now);
+    src.stop(now + 0.45);
+  }
+
+  private noiseBurst(duration: number, type: BiquadFilterType, freq: number, volume: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(volume, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
+  private init(): void {
+    if (this.ctx) return;
+    try {
+      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return;
+      const ctx = new Ctor();
+      this.ctx = ctx;
+      this.master = ctx.createGain();
+      this.master.gain.value = 0.8;
+      this.master.connect(ctx.destination);
+
+      const len = Math.floor(ctx.sampleRate * 1);
+      this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = this.noise.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+      // Engine: saw + sub square through a lowpass; pitch and brightness follow speed.
+      this.engineFilter = ctx.createBiquadFilter();
+      this.engineFilter.type = 'lowpass';
+      this.engineFilter.Q.value = 2;
+      this.engineGain = ctx.createGain();
+      this.engineGain.gain.value = 0;
+      this.engineOscA = ctx.createOscillator();
+      this.engineOscA.type = 'sawtooth';
+      this.engineOscB = ctx.createOscillator();
+      this.engineOscB.type = 'square';
+      this.engineOscA.connect(this.engineFilter);
+      this.engineOscB.connect(this.engineFilter);
+      this.engineFilter.connect(this.engineGain).connect(this.master);
+      this.engineOscA.start();
+      this.engineOscB.start();
+
+      // Tire squeal: looped band-passed noise.
+      const skid = ctx.createBufferSource();
+      skid.buffer = this.noise;
+      skid.loop = true;
+      this.skidFilter = ctx.createBiquadFilter();
+      this.skidFilter.type = 'bandpass';
+      this.skidFilter.Q.value = 6;
+      this.skidGain = ctx.createGain();
+      this.skidGain.gain.value = 0;
+      skid.connect(this.skidFilter).connect(this.skidGain).connect(this.master);
+      skid.start();
+    } catch (err) {
+      console.warn('Audio disabled:', err);
+      this.ctx = null;
+    }
+  }
+}
