@@ -1,0 +1,57 @@
+/**
+ * Renderer, lighting and palette (DESIGN §12–13). The same sun direction, hemisphere colours
+ * and fog are to be mirrored in the Blender preview scene, so assets are judged under the
+ * light they ship with.
+ */
+export const renderTuning = {
+  /** Pixel ratio cap (DESIGN §12). */
+  maxPixelRatio: 1.5,
+  /** Drop to pixel ratio 1 if the average frame is slower than this for `lowTierHoldSeconds`. */
+  lowTierFrameMs: 18,
+  lowTierHoldSeconds: 2,
+  antialias: true,
+};
+
+export const lighting = {
+  /** Sun direction: the vector pointing from the ground toward the sun (normalised in code). */
+  sunDirection: { x: -0.45, y: 1, z: 0.35 },
+  sunColor: 0xfff1d6,
+  sunIntensity: 2.1,
+  hemiSky: 0xcfe8ff,
+  hemiGround: 0xb59f86,
+  hemiIntensity: 1.25,
+  fogColor: 0xbfe3ee,
+  /**
+   * Fog starts this far beyond the focus point and is full this far beyond it, m. Relative to the
+   * camera distance, because the width-fitted camera moves between ~50 and ~100 m away.
+   */
+  fogStartBeyondFocus: 25,
+  fogEndBeyondFocus: 110,
+  background: 0xbfe3ee,
+};
+
+/** Greybox palette: warm pastels, one source of truth until the palette texture lands. */
+export const palette = {
+  asphalt: 0x5c6170,
+  laneMark: 0xf3efe2,
+  sidewalk: 0xd9d2c4,
+  grass: 0x9dcf7a,
+  parkGrass: 0x8cc96b,
+  hedge: 0x5e9e4c,
+  treeTrunk: 0x8a6448,
+  treeCrown: 0x6fb35a,
+  water: 0x6cc3d9,
+  garagePad: 0xf2b632,
+  garage: 0xe07b54,
+  buildings: [0xf4c7a1, 0xf6e2b3, 0xc9e2d0, 0xbcd6ee, 0xf2b8b8, 0xe8d3f0, 0xfbe0c4],
+  cabBody: 0xffc83a,
+  cabCabin: 0xfff3c4,
+  cabTrim: 0x3a3a48,
+  cabSign: 0xff6b4a,
+  player: 0x4a7bd6,
+  playerHead: 0xf5d0b0,
+  shadow: 0x1d2030,
+  ring: 0xffe066,
+  tireMark: 0x2a2b33,
+  smoke: 0xf4f4f4,
+};

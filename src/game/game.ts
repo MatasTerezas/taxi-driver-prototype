@@ -1,0 +1,185 @@
+import { carTuning } from '../config/car';
+import { footTuning } from '../config/foot';
+import { SPAWN } from '../config/town';
+import { wrapAngle } from '../core/math';
+import type { InputState } from '../input/input';
+import type { CollisionWorld } from '../world/collision';
+import type { TownGrid } from '../world/townGrid';
+import { Car } from './car';
+import { EnterRing } from './enterRing';
+import { Walker, type BlockingCircle } from './walker';
+
+export type Mode = 'foot' | 'hopIn' | 'drive';
+
+/** Things that happened since the last frame, for camera, audio and particles. Max-merged across steps. */
+export interface FrameEvents {
+  bumpSpeed: number;
+  boost: number;
+  door: boolean;
+  unstuck: boolean;
+}
+
+/**
+ * Top-level game state for phase 1: walk ↔ drive (R1). Every mode has an exit
+ * (DESIGN §10): foot → ring → hopIn → drive → Exit (when stopped) → foot.
+ */
+export class Game {
+  readonly car = new Car(carTuning);
+  readonly walker = new Walker(footTuning);
+  readonly ring = new EnterRing();
+  mode: Mode = 'foot';
+  /** 0–1 during the hop-in animation. */
+  hopProgress = 0;
+  readonly events: FrameEvents = { bumpSpeed: 0, boost: 0, door: false, unstuck: false };
+
+  /** Door position, updated each step. */
+  doorX = 0;
+  doorZ = 0;
+  /** Player is close enough to the door for the ring. */
+  atDoor = false;
+
+  private readonly blockers: BlockingCircle[] = [
+    { x: 0, z: 0, r: carTuning.bodyRadius },
+    { x: 0, z: 0, r: carTuning.bodyRadius },
+  ];
+  private hopFromX = 0;
+  private hopFromZ = 0;
+
+  constructor(
+    private readonly grid: TownGrid,
+    private readonly world: CollisionWorld,
+  ) {
+    this.spawn();
+  }
+
+  spawn(): void {
+    const cx = this.grid.centerX(SPAWN.cab.col);
+    const cz = this.grid.centerZ(SPAWN.cab.row);
+    this.car.teleport(cx, cz, (SPAWN.cab.yawDeg * Math.PI) / 180);
+    this.walker.teleport(cx + SPAWN.playerOffset.x, cz + SPAWN.playerOffset.z, 0);
+    this.mode = 'foot';
+    this.ring.reset();
+    this.updateDoor();
+  }
+
+  step(input: InputState, dt: number): void {
+    switch (this.mode) {
+      case 'foot':
+        this.stepFoot(input, dt);
+        break;
+      case 'hopIn':
+        this.stepHopIn(dt);
+        break;
+      case 'drive':
+        this.stepDrive(input, dt);
+        break;
+    }
+  }
+
+  consumeEvents(): void {
+    this.events.bumpSpeed = 0;
+    this.events.boost = 0;
+    this.events.door = false;
+    this.events.unstuck = false;
+  }
+
+  /** Pause-menu / debug "Reset cab": nearest road tile, facing along the road (DESIGN §10). */
+  resetCab(): void {
+    const g = this.grid;
+    const col0 = g.colAt(this.car.x);
+    const row0 = g.rowAt(this.car.z);
+    let best = -1;
+    let bestCol = SPAWN.cab.col;
+    let bestRow = SPAWN.cab.row;
+    for (let row = 0; row < g.rows; row++) {
+      for (let col = 0; col < g.cols; col++) {
+        if (!g.isRoad(col, row)) continue;
+        const d = (col - col0) ** 2 + (row - row0) ** 2;
+        if (best < 0 || d < best) {
+          best = d;
+          bestCol = col;
+          bestRow = row;
+        }
+      }
+    }
+    const eastWest = g.isRoad(bestCol - 1, bestRow) || g.isRoad(bestCol + 1, bestRow);
+    this.car.teleport(g.centerX(bestCol), g.centerZ(bestRow), eastWest ? Math.PI / 2 : Math.PI);
+    if (this.mode === 'hopIn') this.mode = 'drive';
+    this.updateDoor();
+  }
+
+  private stepFoot(input: InputState, dt: number): void {
+    this.car.hold();
+    this.updateDoor();
+    const f = carTuning.bodyCircleOffset;
+    const fx = Math.sin(this.car.yaw);
+    const fz = Math.cos(this.car.yaw);
+    const b0 = this.blockers[0];
+    const b1 = this.blockers[1];
+    if (b0 && b1) {
+      b0.x = this.car.x + fx * f;
+      b0.z = this.car.z + fz * f;
+      b1.x = this.car.x - fx * f;
+      b1.z = this.car.z - fz * f;
+    }
+    this.walker.step(input, dt, this.world, this.blockers);
+
+    const dx = this.walker.x - this.doorX;
+    const dz = this.walker.z - this.doorZ;
+    this.atDoor = dx * dx + dz * dz <= footTuning.enterRadius ** 2;
+    if (this.ring.update(dt, this.atDoor, footTuning.ringFillTime, footTuning.ringDrainTime)) {
+      this.mode = 'hopIn';
+      this.hopProgress = 0;
+      this.hopFromX = this.walker.x;
+      this.hopFromZ = this.walker.z;
+      this.events.door = true;
+    }
+  }
+
+  private stepHopIn(dt: number): void {
+    this.car.hold();
+    this.hopProgress = Math.min(1, this.hopProgress + dt / footTuning.hopInTime);
+    this.walker.prevX = this.walker.x;
+    this.walker.prevZ = this.walker.z;
+    this.walker.x = this.hopFromX + (this.doorX - this.hopFromX) * this.hopProgress;
+    this.walker.z = this.hopFromZ + (this.doorZ - this.hopFromZ) * this.hopProgress;
+    if (this.hopProgress >= 1) {
+      this.mode = 'drive';
+      this.car.stoppedTime = 0;
+    }
+  }
+
+  private stepDrive(input: InputState, dt: number): void {
+    this.car.step(input, dt, this.world);
+    const ev = this.events;
+    ev.bumpSpeed = Math.max(ev.bumpSpeed, this.car.bumpSpeed);
+    ev.boost = Math.max(ev.boost, this.car.boostGiven);
+    ev.unstuck = ev.unstuck || this.car.unstuck;
+    this.car.clearEvents();
+    this.updateDoor();
+
+    if (input.exit && this.car.canExit) this.exitCab();
+  }
+
+  /** R1: leave the cab when stopped. The driver steps out next to the door. */
+  private exitCab(): void {
+    this.mode = 'foot';
+    this.car.hold();
+    const lx = Math.cos(this.car.yaw);
+    const lz = -Math.sin(this.car.yaw);
+    // Step out a little beyond the door so the walker clears the body.
+    const out = 0.5;
+    this.walker.teleport(this.doorX + lx * out, this.doorZ + lz * out, wrapAngle(this.car.yaw + Math.PI / 2));
+    this.ring.disarm();
+    this.events.door = true;
+  }
+
+  private updateDoor(): void {
+    const fx = Math.sin(this.car.yaw);
+    const fz = Math.cos(this.car.yaw);
+    const lx = fz;
+    const lz = -fx;
+    this.doorX = this.car.x + lx * footTuning.doorSideOffset + fx * footTuning.doorForwardOffset;
+    this.doorZ = this.car.z + lz * footTuning.doorSideOffset + fz * footTuning.doorForwardOffset;
+  }
+}
