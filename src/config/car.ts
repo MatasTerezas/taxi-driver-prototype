@@ -4,19 +4,22 @@
  */
 export const carTuning = {
   // --- Speed ---
-  /** Top speed, m/s (23 ≈ 83 km/h; the user's phone tuning, 2026-12-05). */
-  maxSpeed: 23,
+  /**
+   * Lv0 top speed, m/s (12 ≈ 43 km/h). Engine upgrades raise it (src/config/shop.ts, up to ~26.5 at Lv5).
+   * Values marked "Frac" below are fractions of the *effective* top speed, so they scale with every level.
+   */
+  maxSpeed: 12,
   /** Reverse top speed, m/s. */
   reverseMaxSpeed: 6,
-  /** Time constant of the approach to target speed. 1.3 s gives ~54% of top speed (~12 m/s) in 1 s, ~70% in ~1.6 s. */
-  accelTau: 1.3,
+  /** Lv0 time constant of the approach to target speed, s. 2.0 → 39% of top in 1 s, 90% in 4.6 s. Turbo lowers it (Lv5 1.0). */
+  accelTau: 2.0,
   /** How much a large heading error lowers the target speed when not drifting (0 = none). */
   turnSlowdown: 0.35,
 
   // --- Braking ---
-  /** Release-to-brake deceleration, m/s². 23 m/s → 0 in ~0.85 s (~10 m). */
+  /** Lv0 release-to-brake deceleration, m/s². 12 m/s → 0 in ~0.45 s (~2.7 m). Engine levels strengthen it. */
   brakeDecel: 27,
-  /** Handbrake while going straight, m/s². 23 m/s → 0 in ~0.43 s (~5 m). */
+  /** Handbrake while going straight, m/s². Lv5 26.5 m/s → 0 in ~0.5 s. */
   handbrakeStopDecel: 54,
 
   // --- Steering ("point where you want to go") ---
@@ -48,24 +51,27 @@ export const carTuning = {
   driftEnterAngle: 0.95,
   /** Heading error below which a drift ends, rad. */
   driftExitAngle: 0.3,
-  /** Min speed for an automatic drift, m/s. */
-  driftMinSpeed: 9,
-  /** Min speed for a handbrake drift, m/s. */
-  handbrakeDriftMinSpeed: 5,
+  /** Min speed for an automatic drift, fraction of top speed (Lv0 4.8 m/s; was 9 of 23 = 0.39). */
+  driftMinSpeedFrac: 0.4,
+  /** Min speed for a handbrake drift, fraction of top speed (Lv0 3 m/s). */
+  handbrakeDriftMinSpeedFrac: 0.25,
   /** Heading error that counts as "turning" for the handbrake, rad. */
   handbrakeTurnAngle: 0.25,
   /** Yaw rate multiplier while drifting. */
   driftYawBoost: 1.35,
-  /** Slip speed (m/s sideways) that counts as sliding for marks and smoke. */
+  /**
+   * Slip speed (m/s sideways) that counts as sliding for marks and smoke. Absolute on purpose: a slide is
+   * a sideways speed you see on the ground; a Lv0 drift still reaches it (tested in car.test.ts).
+   */
   slipForEffects: 2.2,
 
   // --- Drift boost ---
   /** A drift must last this long to earn a boost, s. */
   boostMinDrift: 0.5,
-  /** Boost per second of drift, m/s. */
-  boostPerDriftSecond: 2.6,
-  /** Max boost from one drift, m/s. */
-  boostMax: 6,
+  /** Boost per second of drift, fraction of top speed (was 2.6 of 23). */
+  boostPerDriftSecondFrac: 0.113,
+  /** Max boost from one drift, fraction of top speed (Lv0 3.1 m/s, ×1.5 with the handbrake; was 6 of 23). */
+  boostMaxFrac: 0.26,
   /** Boost multiplier when the drift used the handbrake. */
   handbrakeBoostMul: 1.5,
 
@@ -106,8 +112,11 @@ export const carTuning = {
   /** Roll per m/s² of sideways acceleration, rad. */
   leanPerAccel: 0.012,
   leanMax: 0.16,
-  /** Pitch per m/s² of forward acceleration, rad (squat on throttle, dive on brake). */
-  pitchPerAccel: 0.006,
+  /**
+   * Pitch per m/s² of forward acceleration, rad (squat on throttle, dive on brake). Doubled for the slower
+   * Lv0 launch (6 m/s² instead of ~18), so the cab still squats visibly off the line.
+   */
+  pitchPerAccel: 0.012,
   pitchMax: 0.09,
   bodySpringStiffness: 160,
   bodySpringDamping: 14,

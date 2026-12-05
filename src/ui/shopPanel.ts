@@ -1,9 +1,13 @@
 import type { CarTuning } from '../config/car';
-import { PAINTS, UPGRADE_IDS, UPGRADES, type ShopTuning, type UpgradeId } from '../config/shop';
+import { PAINTS, UPGRADE_IDS, UPGRADE_MAX_LEVEL, UPGRADES, type ShopTuning, type UpgradeId } from '../config/shop';
 import type { Garage } from '../game/garage';
+import { maxLevel } from '../game/garage';
 import { describeUpgrade } from '../game/upgradeEffects';
 
-/** 'engine' | 'tires' | 'paint:<id>' */
+const PIPS_ON = '●'.repeat(UPGRADE_MAX_LEVEL);
+const PIPS_OFF = '○'.repeat(UPGRADE_MAX_LEVEL);
+
+/** 'engine' | 'turbo' | 'tires' | 'paint:<id>' */
 export type ShopItem = string;
 
 export type MenuKey = 'next' | 'prev' | 'confirm' | number;
@@ -177,7 +181,8 @@ export class ShopPanel {
       const lv = levels[id];
       const offer = this.garage.upgradeOffer(id, money);
       const text = describeUpgrade(id, this.baseCar, levels, this.scratchA, this.scratchB);
-      if (row.level) row.level.textContent = offer === 'max' ? `Lv${lv} · MAX` : `Lv${lv} → Lv${lv + 1}`;
+      // Pips show progress out of 5 at a glance; the buy button says what the next one costs.
+      if (row.level) row.level.textContent = PIPS_ON.slice(0, lv) + PIPS_OFF.slice(0, maxLevel(id) - lv) + (offer === 'max' ? ' MAX' : '');
       if (row.headline) row.headline.textContent = text.headline;
       if (row.detail) row.detail.textContent = text.detail;
       row.newTag.classList.toggle('hidden', !isNew);

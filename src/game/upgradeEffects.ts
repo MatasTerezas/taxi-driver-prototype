@@ -42,12 +42,21 @@ export function cornerRoom(t: CarTuning, v: number): number {
 }
 
 /** Drift boost from a long handbrake drift (the most a skilled driver gets), m/s. */
-export function maxDriftBoost(t: Pick<CarTuning, 'boostMax' | 'handbrakeBoostMul'>): number {
-  return t.boostMax * t.handbrakeBoostMul;
+export function maxDriftBoost(t: Pick<CarTuning, 'boostMaxFrac' | 'handbrakeBoostMul' | 'maxSpeed'>): number {
+  return t.boostMaxFrac * t.maxSpeed * t.handbrakeBoostMul;
+}
+
+/** Seconds from a standstill to 90% of top speed (the exponential approach: tau · ln 10). */
+export function timeToTopSpeed(t: Pick<CarTuning, 'accelTau'>): number {
+  return t.accelTau * Math.LN10;
 }
 
 function kmh(v: number): number {
   return Math.round(v * KMH);
+}
+
+function secs(s: number): string {
+  return s.toFixed(1);
 }
 
 /**
@@ -65,19 +74,20 @@ export function describeUpgrade(
   const maxed = levels[id] >= maxLevel(id);
   const next = applyUpgrades(base, { ...levels, [id]: Math.min(levels[id] + 1, maxLevel(id)) }, scratchB);
   if (id === 'engine') {
-    if (maxed) return { headline: 'Engine maxed', detail: `1 s from a stop: ${kmh(speedAfter(now, 1))} km/h · top ${kmh(now.maxSpeed)} km/h` };
-    return {
-      headline: 'Quicker off the line, higher top speed',
-      detail: `1 s from a stop: ${kmh(speedAfter(now, 1))} → ${kmh(speedAfter(next, 1))} km/h · top ${kmh(now.maxSpeed)} → ${kmh(next.maxSpeed)} km/h`,
-    };
+    if (maxed) return { headline: 'Engine maxed', detail: `top speed ${kmh(now.maxSpeed)} km/h` };
+    return { headline: 'Higher top speed', detail: `top ${kmh(now.maxSpeed)} → ${kmh(next.maxSpeed)} km/h · better brakes` };
   }
-  // Tires: compare at the base top speed, the speed a driver knows.
-  const v = base.maxSpeed;
+  if (id === 'turbo') {
+    if (maxed) return { headline: 'Turbo maxed', detail: `full speed in ${secs(timeToTopSpeed(now))} s` };
+    return { headline: 'Quicker off the line', detail: `full speed in ${secs(timeToTopSpeed(now))} → ${secs(timeToTopSpeed(next))} s` };
+  }
+  // Tires: compare at the cab's current top speed, the speed this driver actually corners at.
+  const v = now.maxSpeed;
   if (maxed) return { headline: 'Tires maxed', detail: `drift boost up to +${kmh(maxDriftBoost(now))} km/h` };
   const tighter = Math.round((1 - cornerRoom(next, v) / cornerRoom(now, v)) * 100);
   return {
-    headline: 'Sharper turns, bigger drift boost',
-    detail: `turns ${tighter}% tighter at full speed · drift boost +${kmh(maxDriftBoost(now))} → +${kmh(maxDriftBoost(next))} km/h`,
+    headline: 'Sharper turns, bigger boost',
+    detail: `turns ${tighter}% tighter · boost +${kmh(maxDriftBoost(now))} → +${kmh(maxDriftBoost(next))} km/h`,
   };
 }
 

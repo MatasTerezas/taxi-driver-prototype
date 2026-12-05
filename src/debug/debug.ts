@@ -5,7 +5,8 @@ import { footTuning } from '../config/foot';
 import { inputTuning } from '../config/input';
 import { juiceTuning } from '../config/juice';
 import { ridesTuning } from '../config/rides';
-import { shopTuning } from '../config/shop';
+import { shopTuning, upgradeTuning } from '../config/shop';
+import { garageSignTuning } from '../config/ui';
 import type { Game } from '../game/game';
 import type { Stage } from '../render/stage';
 
@@ -19,11 +20,16 @@ export function tuningSnapshot(): Record<string, unknown> {
     juice: juiceTuning,
     rides: ridesTuning,
     shop: shopTuning,
+    upgrades: upgradeTuning,
+    garageSign: garageSignTuning,
   };
 }
 
-/** Slider values survive reloads in ?debug only; the normal game always runs the config defaults. */
-const STORAGE_KEY = 'taxi-debug-tuning-v1';
+/**
+ * Slider values survive reloads in ?debug only; the normal game always runs the config defaults.
+ * v2: phase 4 rebased the car (maxSpeed 23 → 12, fractions); v1 slider values would silently undo that.
+ */
+const STORAGE_KEY = 'taxi-debug-tuning-v2';
 
 type Groups = Record<string, Record<string, unknown>>;
 
@@ -105,6 +111,8 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   addNumbers(gui.addFolder('Input'), inputTuning);
   addNumbers(gui.addFolder('Rides'), ridesTuning);
   addNumbers(gui.addFolder('Shop'), shopTuning);
+  addNumbers(gui.addFolder('Upgrades (Lv5 targets, prices)'), upgradeTuning);
+  addNumbers(gui.addFolder('Garage sign'), garageSignTuning);
   gui.folders.forEach((f) => f.close());
   gui.onFinishChange(save);
 
@@ -164,7 +172,7 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
       `${hooks.game.mode}  ${speed.toFixed(1)} m/s  w ${hooks.cameraWidth().toFixed(1)} m\n` +
       `ride ${r.phase} ${r.phase === 'riding' ? `${r.routeMeters} m par ${r.tip.parTime.toFixed(0)} s t ${r.tip.elapsed.toFixed(0)} s` : `hail ${r.hailingCount}`}  $${r.wallet.money}
 ` +
-      `eng ${lv.engine} tires ${lv.tires} top ${hooks.game.carTuning.maxSpeed.toFixed(1)}${hooks.game.shop.open ? ' SHOP' : ''}  ` +
+      `eng ${lv.engine} turbo ${lv.turbo} tires ${lv.tires} top ${hooks.game.carTuning.maxSpeed.toFixed(1)} tau ${hooks.game.carTuning.accelTau.toFixed(2)}${hooks.game.shop.open ? ' SHOP' : ''}  ` +
       `${car.drifting ? 'DRIFT ' + car.driftTime.toFixed(1) + 's' : car.reversing ? 'REV' : ''}`;
     frames = 0;
     acc = 0;

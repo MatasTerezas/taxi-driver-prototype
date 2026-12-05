@@ -1,6 +1,17 @@
 import type { CarTuning } from '../config/car';
 import { DEFAULT_TIP_RULE, TIP_RULES, type RidesTuning } from '../config/rides';
-import { DEFAULT_PAINT, PAINTS, UPGRADE_IDS, UPGRADES, type PaintData, type ShopTuning, type UpgradeId } from '../config/shop';
+import {
+  DEFAULT_PAINT,
+  PAINTS,
+  UPGRADE_IDS,
+  UPGRADE_MAX_LEVEL,
+  UPGRADES,
+  upgradeTuning,
+  type PaintData,
+  type ShopTuning,
+  type UpgradeId,
+  type UpgradeTuning,
+} from '../config/shop';
 import { computeFare } from './tips';
 import type { Wallet } from './rides';
 
@@ -15,11 +26,11 @@ export interface GarageState {
 }
 
 export function newGarageState(): GarageState {
-  return { levels: { engine: 0, tires: 0 }, paint: DEFAULT_PAINT, paintsOwned: [DEFAULT_PAINT], coupons: 0 };
+  return { levels: { engine: 0, turbo: 0, tires: 0 }, paint: DEFAULT_PAINT, paintsOwned: [DEFAULT_PAINT], coupons: 0 };
 }
 
-export function maxLevel(id: UpgradeId): number {
-  return UPGRADES[id].levels.length;
+export function maxLevel(_id: UpgradeId): number {
+  return UPGRADE_MAX_LEVEL;
 }
 
 /** What one typical free-roam ride pays: the fare at mid ride length plus the default tip's start. */
@@ -35,32 +46,58 @@ export function priceFromRides(rides: number, r: RidesTuning, s: Pick<ShopTuning
   return Math.max(step, Math.round((rides * ridePayEstimate(r)) / step) * step);
 }
 
-/** Price of `level` (1-based) of an upgrade, or -1 if there is no such level. */
-export function upgradePrice(id: UpgradeId, level: number, r: RidesTuning, s: Pick<ShopTuning, 'priceRounding'>): number {
-  const data = UPGRADES[id].levels[level - 1];
-  return data ? priceFromRides(data.priceInRides, r, s) : -1;
+/** Escalating price in typical rides for `level` (1-based): Lv1 × growth^(level − 1). */
+export function priceInRides(level: number, u: Pick<UpgradeTuning, 'priceLv1Rides' | 'priceGrowth'> = upgradeTuning): number {
+  return u.priceLv1Rides * u.priceGrowth ** (level - 1);
+}
+
+/** Price of `level` (1-based) of an upgrade, or -1 if there is no such level. Same curve for every upgrade. */
+export function upgradePrice(
+  id: UpgradeId,
+  level: number,
+  r: RidesTuning,
+  s: Pick<ShopTuning, 'priceRounding'>,
+  u: Pick<UpgradeTuning, 'priceLv1Rides' | 'priceGrowth'> = upgradeTuning,
+): number {
+  if (level < 1 || level > maxLevel(id)) return -1;
+  return priceFromRides(priceInRides(level, u), r, s);
+}
+
+/** How far `level` is along the Lv0 → Lv5 path, 0–1. */
+export function levelProgress(level: number, curve: number): number {
+  const k = Math.min(1, Math.max(0, level / UPGRADE_MAX_LEVEL));
+  return k === 0 ? 0 : k ** curve;
 }
 
 const CAR_KEYS: (keyof CarTuning)[] = [];
 
 /**
- * Effective handling = base tuning × the multipliers of each owned level (DESIGN §7).
- * Writes into `out` (no allocation); at all-Lv0 `out` equals `base` exactly.
+ * Effective handling = base tuning moved toward each upgrade's Lv5 values by its level (DESIGN §7).
+ * Writes into `out` (no allocation); at all-Lv0 `out` equals `base` exactly. Runs every step, so
+ * ?debug sliders on the base and on `upgradeTuning` act live.
  */
-export function applyUpgrades(base: CarTuning, levels: Record<UpgradeId, number>, out: CarTuning): CarTuning {
+export function applyUpgrades(
+  base: CarTuning,
+  levels: Record<UpgradeId, number>,
+  out: CarTuning,
+  u: UpgradeTuning = upgradeTuning,
+): CarTuning {
   if (CAR_KEYS.length === 0) CAR_KEYS.push(...(Object.keys(base) as (keyof CarTuning)[]));
   for (let i = 0; i < CAR_KEYS.length; i++) {
     const k = CAR_KEYS[i] as keyof CarTuning;
     out[k] = base[k];
   }
-  for (let u = 0; u < UPGRADE_IDS.length; u++) {
-    const id = UPGRADE_IDS[u] as UpgradeId;
-    const level = UPGRADES[id].levels[levels[id] - 1];
-    if (!level) continue;
-    const mul = level.mul as Partial<Record<keyof CarTuning, number>>;
-    for (const k in mul) {
-      const key = k as keyof CarTuning;
-      out[key] = base[key] * (mul[key] ?? 1);
+  for (let i = 0; i < UPGRADE_IDS.length; i++) {
+    const id = UPGRADE_IDS[i] as UpgradeId;
+    const data = UPGRADES[id];
+    const f = levelProgress(levels[id], u[data.curve]);
+    if (f === 0) continue;
+    for (let j = 0; j < data.stats.length; j++) {
+      const st = data.stats[j];
+      if (!st) continue;
+      const b = base[st.car];
+      const target = u[st.lv5];
+      out[st.car] = st.mode === 'abs' ? b + (target - b) * f : b * (1 + (target - 1) * f);
     }
   }
   return out;

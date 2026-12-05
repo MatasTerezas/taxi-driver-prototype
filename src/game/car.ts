@@ -140,8 +140,8 @@ export class Car {
 
         const absVf = Math.abs(vf);
         if (!this.drifting) {
-          const handbrakeDrift = brake && absErr > t.handbrakeTurnAngle && absVf > t.handbrakeDriftMinSpeed;
-          const autoDrift = m > 0.5 && absErr > t.driftEnterAngle && absVf > t.driftMinSpeed;
+          const handbrakeDrift = brake && absErr > t.handbrakeTurnAngle && absVf > t.handbrakeDriftMinSpeedFrac * t.maxSpeed;
+          const autoDrift = m > 0.5 && absErr > t.driftEnterAngle && absVf > t.driftMinSpeedFrac * t.maxSpeed;
           if (handbrakeDrift || autoDrift) {
             this.drifting = true;
             this.driftTime = 0;
@@ -167,13 +167,15 @@ export class Car {
       const keep =
         hasInput &&
         !this.reversing &&
-        Math.abs(vf) > t.driftMinSpeed * 0.4 &&
+        Math.abs(vf) > t.driftMinSpeedFrac * t.maxSpeed * 0.4 &&
         (absErr > t.driftExitAngle || (brake && absErr > 0.1));
       if (!keep) {
         this.drifting = false;
         if (hasInput && !this.reversing && this.driftTime >= t.boostMinDrift) {
+          // Fractions of top speed: a drift kicks just as hard at Lv0 as at Lv5, relative to the cab.
           const boost =
-            Math.min(this.driftTime * t.boostPerDriftSecond, t.boostMax) *
+            Math.min(this.driftTime * t.boostPerDriftSecondFrac, t.boostMaxFrac) *
+            t.maxSpeed *
             (this.driftUsedHandbrake ? t.handbrakeBoostMul : 1);
           vf += boost;
           this.boostGiven = Math.max(this.boostGiven, boost);

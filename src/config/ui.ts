@@ -37,5 +37,25 @@ export const rideViewTuning = {
   pickupRingWidth: 0.35,
 };
 
+/** The garage landmark sign (DESIGN §7 goal visibility). */
+export const garageSignTuning = {
+  /** Sign size in world metres (~30% of the ~24 m driving view, so it reads on a phone). */
+  width: 7.5,
+  height: 2.8,
+  /**
+   * Height above the ground, m. The sign stands on the garage's front wall (the pad's south edge), and the
+   * pad is entered from the north, so a low sign would sit at the bottom of a portrait screen under the
+   * buttons. At the 55° camera pitch, 12 m up shows it over the pad's north half, clear of a cab on the road.
+   */
+  elevation: 12,
+  /**
+   * Fully opaque until the cab or driver is this close to the pad centre, m (≈ inside the pad); then it fades
+   * to `minOpacity` at the centre so it never covers the cab or the shop panel. Far away it always reads.
+   */
+  fadeRadius: 9,
+  minOpacity: 0.15,
+};
+
 export type HudTuning = typeof hudTuning;
+export type GarageSignTuning = typeof garageSignTuning;
 export type RideViewTuning = typeof rideViewTuning;

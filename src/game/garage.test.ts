@@ -1,24 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import { carTuning, type CarTuning } from '../config/car';
 import { ridesTuning } from '../config/rides';
-import { PAINTS, shopTuning, UPGRADE_IDS, UPGRADES } from '../config/shop';
+import { PAINTS, shopTuning, UPGRADE_IDS, UPGRADE_MAX_LEVEL, upgradeTuning, type UpgradeId } from '../config/shop';
 import type { InputState } from '../input/input';
 import { makeCircleHit, type CircleHit, type CollisionWorld } from '../world/collision';
 import { Car } from './car';
-import { applyUpgrades, Garage, newGarageState, priceFromRides, ridePayEstimate, upgradePrice, type UpgradeGoal } from './garage';
+import {
+  applyUpgrades,
+  Garage,
+  levelProgress,
+  newGarageState,
+  priceFromRides,
+  ridePayEstimate,
+  upgradePrice,
+  type UpgradeGoal,
+} from './garage';
 import type { Wallet } from './rides';
 import { computeFare } from './tips';
-import { cornerRoom, describeUpgrade, maxDriftBoost, speedAfter } from './upgradeEffects';
+import { cornerRoom, describeUpgrade, maxDriftBoost, speedAfter, timeToTopSpeed } from './upgradeEffects';
 
 const DT = 1 / 60;
-const LV0 = { engine: 0, tires: 0 };
+const LEVELS = [0, 1, 2, 3, 4, 5];
+const KMH = 3.6;
 const open: CollisionWorld = {
   resolveCircle(_x, _z, _r, _l, out: CircleHit): CircleHit {
     return Object.assign(out, makeCircleHit());
   },
 };
 
-function tuned(levels: { engine: number; tires: number }): CarTuning {
+type Levels = Record<UpgradeId, number>;
+function lv(engine = 0, turbo = 0, tires = 0): Levels {
+  return { engine, turbo, tires };
+}
+
+function tuned(levels: Levels): CarTuning {
   return applyUpgrades(carTuning, levels, { ...carTuning });
 }
 
@@ -39,118 +54,190 @@ function garage(money = 0): { g: Garage; w: Wallet } {
   return { g: new Garage(newGarageState(), ridesTuning, shopTuning), w: { money, ridesDone: 0 } };
 }
 
-describe('upgrade multipliers (DESIGN §7)', () => {
-  it('leaves the base tuning untouched at Lv0', () => {
-    expect(tuned(LV0)).toEqual(carTuning);
-  });
-
-  it('never mutates the base config', () => {
+describe('6-level scaling (DESIGN §7: Lv0–Lv5)', () => {
+  it('leaves the base tuning untouched at Lv0 and never mutates the base config', () => {
     const before = { ...carTuning };
-    tuned({ engine: 2, tires: 2 });
+    expect(tuned(lv())).toEqual(carTuning);
+    tuned(lv(5, 5, 5));
     expect(carTuning).toEqual(before);
   });
 
-  it('multiplies only the listed keys, per level (not stacked)', () => {
-    const t = tuned({ engine: 2, tires: 0 });
-    expect(t.maxSpeed).toBeCloseTo(carTuning.maxSpeed * (UPGRADES.engine.levels[1]?.mul.maxSpeed ?? 0));
-    expect(t.grip).toBe(carTuning.grip);
-    expect(t.driftMinSpeed).toBe(carTuning.driftMinSpeed);
+  it('hits the requested end points: Lv0 12 m/s and accelTau 2.0, Engine Lv5 ~26–27 m/s, Turbo Lv5 accelTau 1.0', () => {
+    expect(carTuning.maxSpeed).toBe(12);
+    expect(carTuning.accelTau).toBe(2);
+    const top = tuned(lv(5)).maxSpeed;
+    expect(top).toBeGreaterThanOrEqual(26);
+    expect(top).toBeLessThanOrEqual(27);
+    expect(tuned(lv(0, 5)).accelTau).toBeCloseTo(1);
   });
 
-  it('Engine Lv1 is felt in the first second: ≥ 30% faster after 1 s from a stop', () => {
-    const base = launch(tuned(LV0), 1);
-    const lv1 = launch(tuned({ engine: 1, tires: 0 }), 1);
-    const lv2 = launch(tuned({ engine: 2, tires: 0 }), 1);
-    expect(lv1 / base).toBeGreaterThan(1.3);
-    expect(lv2).toBeGreaterThan(lv1 * 1.15);
-    // The panel's text uses the analytic curve; it matches the sim.
-    expect(speedAfter(tuned({ engine: 1, tires: 0 }), 1)).toBeCloseTo(lv1, 0);
+  it('each upgrade moves only its own stats', () => {
+    const e = tuned(lv(3));
+    expect(e.grip).toBe(carTuning.grip);
+    expect(e.accelTau).toBe(carTuning.accelTau);
+    const tu = tuned(lv(0, 3));
+    expect(tu.maxSpeed).toBe(carTuning.maxSpeed);
+    const ti = tuned(lv(0, 0, 3));
+    expect(ti.maxSpeed).toBe(carTuning.maxSpeed);
+    expect(ti.driftMinSpeedFrac).toBe(carTuning.driftMinSpeedFrac);
   });
 
-  it('Engine keeps stopping time at ~0.85 s from its own top speed (brakes scale too)', () => {
-    for (const engine of [1, 2]) {
-      const t = tuned({ engine, tires: 0 });
-      const c = new Car(t);
+  it('level progress runs 0 → 1 along the curve', () => {
+    expect(levelProgress(0, 0.7)).toBe(0);
+    expect(levelProgress(UPGRADE_MAX_LEVEL, 0.7)).toBe(1);
+    expect(levelProgress(1, 0.7)).toBeGreaterThan(levelProgress(1, 1));
+  });
+
+  it('Engine: every level is noticeable (≥ 8 km/h more top speed) and brakes get stronger', () => {
+    for (let l = 1; l <= 5; l++) {
+      const a = tuned(lv(l - 1));
+      const b = tuned(lv(l));
+      expect((b.maxSpeed - a.maxSpeed) * KMH).toBeGreaterThanOrEqual(8);
+      expect(b.brakeDecel).toBeGreaterThan(a.brakeDecel);
+    }
+  });
+
+  it('Turbo: every level reaches full speed ≥ 0.25 s sooner, and the sim matches the panel', () => {
+    for (let l = 1; l <= 5; l++) {
+      expect(timeToTopSpeed(tuned(lv(0, l - 1))) - timeToTopSpeed(tuned(lv(0, l)))).toBeGreaterThanOrEqual(0.25);
+    }
+    const t = tuned(lv(2, 3));
+    expect(speedAfter(t, 1)).toBeCloseTo(launch(t, 1), 0);
+  });
+
+  it('Tires: every level corners tighter at the cab’s own top speed; Lv5 is at least the old Lv2', () => {
+    for (const engine of [0, 3, 5]) {
+      const v = tuned(lv(engine)).maxSpeed;
+      for (let l = 1; l <= 5; l++) {
+        expect(cornerRoom(tuned(lv(engine, 0, l)), v)).toBeLessThan(cornerRoom(tuned(lv(engine, 0, l - 1)), v));
+      }
+    }
+    // Old phase-3 Tires Lv2: grip ×1.6, yaw ×1.45 / ×1.2, boost ×1.8; a 23 m/s corner took 8.8 m.
+    const u = upgradeTuning;
+    expect(u.tiresGripMulLv5).toBeGreaterThanOrEqual(1.6);
+    expect(u.tiresYawTopMulLv5).toBeGreaterThanOrEqual(1.45);
+    expect(u.tiresYawLowMulLv5).toBeGreaterThanOrEqual(1.2);
+    expect(u.tiresBoostMulLv5).toBeGreaterThanOrEqual(1.8);
+    expect(cornerRoom(tuned(lv(4, 0, 5)), 23)).toBeLessThanOrEqual(8.8);
+    expect(maxDriftBoost(tuned(lv(0, 0, 5))) / maxDriftBoost(tuned(lv()))).toBeCloseTo(u.tiresBoostMulLv5);
+  });
+
+  it('brakes stop within 0.45–0.8 s and inside ~10 m from top speed at every Engine level', () => {
+    for (const engine of LEVELS) {
+      const c = new Car(tuned(lv(engine)));
       c.teleport(0, 0, 0);
-      for (let i = 0; i < 60 * 8; i++) c.step(input(0, 1, 1), DT, open);
+      for (let i = 0; i < 60 * 15; i++) c.step(input(0, 1, 1), DT, open);
+      const z0 = c.z;
       let s = 0;
       while (c.speed > 0.05 && s < 3) {
         c.step(input(0, 1, 0), DT, open);
         s += DT;
       }
-      expect(s).toBeLessThan(0.9);
+      expect(s).toBeGreaterThan(0.4);
+      expect(s).toBeLessThan(0.8);
+      expect(c.z - z0).toBeLessThan(10);
     }
   });
 
-  it('Tires Lv1: a full-speed 90° corner fits a 10 m street (≥ 10% less road) and drift boost is ≥ 30% bigger', () => {
-    const v = carTuning.maxSpeed;
-    const base = cornerRoom(tuned(LV0), v);
-    const lv1 = cornerRoom(tuned({ engine: 0, tires: 1 }), v);
-    const lv2 = cornerRoom(tuned({ engine: 0, tires: 2 }), v);
-    expect(lv1 / base).toBeLessThan(0.9);
-    expect(lv1).toBeLessThan(10);
-    expect(lv2).toBeLessThan(lv1 * 0.95);
-    expect(maxDriftBoost(tuned({ engine: 0, tires: 1 })) / maxDriftBoost(tuned(LV0))).toBeGreaterThan(1.3);
+  it('cannot tunnel at any level: top speed + max drift boost per step < body radius', () => {
+    for (const l of LEVELS) {
+      const t = tuned(lv(l, l, l));
+      expect((t.maxSpeed + maxDriftBoost(t)) * DT).toBeLessThan(t.bodyRadius);
+    }
   });
 
-  it('cannot tunnel through walls even fully upgraded (top speed + max drift boost per step < body radius)', () => {
-    const t = tuned({ engine: 2, tires: 2 });
-    expect((t.maxSpeed + maxDriftBoost(t)) * DT).toBeLessThan(t.bodyRadius);
+  it('auto-drift still triggers on a sharp turn at every level, with slip enough for tire marks', () => {
+    for (const l of LEVELS) {
+      const c = new Car(tuned(lv(l, l, l)));
+      c.teleport(0, 0, 0);
+      // 1.5 s of throttle: a typical "just pulled away" speed, the hardest case for the drift threshold.
+      for (let i = 0; i < 90; i++) c.step(input(0, 1, 1), DT, open);
+      let drifted = false;
+      let slid = false;
+      for (let i = 0; i < 90; i++) {
+        c.step(input(1, 0, 1), DT, open);
+        drifted ||= c.drifting;
+        slid ||= c.sliding;
+      }
+      expect(drifted, `Lv${l}`).toBe(true);
+      expect(slid, `Lv${l}`).toBe(true);
+    }
   });
 
   it('describes effects in plain words with now → next numbers', () => {
     const a = { ...carTuning };
     const b = { ...carTuning };
-    const e = describeUpgrade('engine', carTuning, LV0, a, b);
-    expect(e.detail).toMatch(/1 s from a stop: \d+ → \d+ km\/h/);
-    const t = describeUpgrade('tires', carTuning, LV0, a, b);
-    expect(t.detail).toMatch(/turns \d+% tighter/);
-    expect(describeUpgrade('engine', carTuning, { engine: 2, tires: 0 }, a, b).headline).toMatch(/maxed/);
+    expect(describeUpgrade('engine', carTuning, lv(), a, b).detail).toMatch(/top \d+ → \d+ km\/h/);
+    expect(describeUpgrade('turbo', carTuning, lv(), a, b).detail).toMatch(/full speed in \d+\.\d → \d+\.\d s/);
+    expect(describeUpgrade('tires', carTuning, lv(), a, b).detail).toMatch(/turns \d+% tighter/);
+    expect(describeUpgrade('engine', carTuning, lv(5), a, b).headline).toMatch(/maxed/);
+    expect(describeUpgrade('tires', carTuning, lv(0, 0, 5), a, b).headline).toMatch(/maxed/);
   });
 });
 
-describe('prices (DESIGN §7: scale from fares)', () => {
+describe('prices (DESIGN §7: escalate, scale from fares)', () => {
   it('estimates a typical ride from the fare formula and the default tip', () => {
     const mid = (ridesTuning.rideMinDistance + ridesTuning.rideMaxDistance) / 2;
     expect(ridePayEstimate(ridesTuning)).toBeGreaterThan(computeFare(mid, ridesTuning));
   });
 
-  it('first upgrade costs a few rides (2–4 typical rides)', () => {
-    const price = upgradePrice('engine', 1, ridesTuning, shopTuning);
-    const rides = price / ridePayEstimate(ridesTuning);
-    expect(rides).toBeGreaterThanOrEqual(2);
-    expect(rides).toBeLessThanOrEqual(4);
-    // Even the shortest free-roam rides (no tip) get there in under 6.
-    expect(price / computeFare(ridesTuning.rideMinDistance, ridesTuning)).toBeLessThan(6);
+  it('escalates every level, rounds to whole steps, and has no Lv0 or Lv6', () => {
+    for (const id of UPGRADE_IDS) {
+      let prev = 0;
+      for (let l = 1; l <= UPGRADE_MAX_LEVEL; l++) {
+        const p = upgradePrice(id, l, ridesTuning, shopTuning);
+        expect(p % shopTuning.priceRounding).toBe(0);
+        expect(p).toBeGreaterThan(prev);
+        prev = p;
+      }
+      expect(upgradePrice(id, 0, ridesTuning, shopTuning)).toBe(-1);
+      expect(upgradePrice(id, UPGRADE_MAX_LEVEL + 1, ridesTuning, shopTuning)).toBe(-1);
+    }
+    expect(priceFromRides(0, ridesTuning, shopTuning)).toBe(0);
+    expect(priceFromRides(0.01, ridesTuning, shopTuning)).toBe(shopTuning.priceRounding);
+  });
+
+  it('pacing: ~20 objective rides afford 6–8 levels (cheapest first, plus the O3 coupon); maxing all takes ≥ 3× as long', () => {
+    const budget = 20 * ridePayEstimate(ridesTuning);
+    const prices: number[] = [];
+    for (const id of UPGRADE_IDS) for (let l = 1; l <= UPGRADE_MAX_LEVEL; l++) prices.push(upgradePrice(id, l, ridesTuning, shopTuning));
+    // Buying cheapest-first respects level order, because every upgrade shares one rising curve.
+    prices.sort((a, b) => a - b);
+    let spent = 0;
+    let bought = 1; // the O3 coupon's free level
+    for (const p of prices.slice(1)) {
+      if (spent + p > budget) break;
+      spent += p;
+      bought++;
+    }
+    expect(bought).toBeGreaterThanOrEqual(6);
+    expect(bought).toBeLessThanOrEqual(8);
+    const all = prices.reduce((s, p) => s + p, 0);
+    expect(all / budget).toBeGreaterThanOrEqual(3);
+  });
+
+  it('paint stays cheap (one typical ride)', () => {
+    const { g } = garage();
+    const p = PAINTS[1];
+    if (!p) throw new Error('paint data');
+    expect(g.paintPrice(p)).toBeLessThanOrEqual(upgradePrice('engine', 1, ridesTuning, shopTuning));
+    expect(g.paintPrice(p) / ridePayEstimate(ridesTuning)).toBeLessThanOrEqual(1.2);
   });
 
   it('scales with fares: doubling fares doubles prices', () => {
     const doubled = { ...ridesTuning, fareBase: ridesTuning.fareBase * 2, farePerMeter: ridesTuning.farePerMeter * 2 };
-    expect(upgradePrice('engine', 1, doubled, shopTuning)).toBeCloseTo(upgradePrice('engine', 1, ridesTuning, shopTuning) * 2, -1);
-  });
-
-  it('rounds to whole steps, never free unless priced at 0 rides, and Lv2 costs more than Lv1', () => {
-    for (const id of UPGRADE_IDS) {
-      const p1 = upgradePrice(id, 1, ridesTuning, shopTuning);
-      const p2 = upgradePrice(id, 2, ridesTuning, shopTuning);
-      expect(p1 % shopTuning.priceRounding).toBe(0);
-      expect(p1).toBeGreaterThan(0);
-      expect(p2).toBeGreaterThan(p1);
-      expect(upgradePrice(id, 3, ridesTuning, shopTuning)).toBe(-1);
-    }
-    expect(priceFromRides(0, ridesTuning, shopTuning)).toBe(0);
-    expect(priceFromRides(0.01, ridesTuning, shopTuning)).toBe(shopTuning.priceRounding);
+    expect(upgradePrice('engine', 3, doubled, shopTuning)).toBeCloseTo(upgradePrice('engine', 3, ridesTuning, shopTuning) * 2, -1);
   });
 });
 
 describe('purchase rules', () => {
   it('buys a level when affordable and takes the money', () => {
-    const price = upgradePrice('engine', 1, ridesTuning, shopTuning);
+    const price = upgradePrice('turbo', 1, ridesTuning, shopTuning);
     const { g, w } = garage(price + 3);
-    expect(g.upgradeOffer('engine', w.money)).toBe('buy');
-    expect(g.buyUpgrade('engine', w)).toBe('bought');
+    expect(g.upgradeOffer('turbo', w.money)).toBe('buy');
+    expect(g.buyUpgrade('turbo', w)).toBe('bought');
     expect(w.money).toBe(3);
-    expect(g.level('engine')).toBe(1);
+    expect(g.level('turbo')).toBe(1);
   });
 
   it('refuses when too poor and changes nothing', () => {
@@ -161,13 +248,13 @@ describe('purchase rules', () => {
     expect(g.level('tires')).toBe(0);
   });
 
-  it('stops at the max level', () => {
+  it('stops at Lv5', () => {
     const { g, w } = garage(100000);
-    expect(g.buyUpgrade('engine', w)).toBe('bought');
-    expect(g.buyUpgrade('engine', w)).toBe('bought');
+    for (let i = 0; i < UPGRADE_MAX_LEVEL; i++) expect(g.buyUpgrade('engine', w)).toBe('bought');
     const left = w.money;
     expect(g.buyUpgrade('engine', w)).toBe('max');
     expect(g.upgradeOffer('engine', w.money)).toBe('max');
+    expect(g.nextPrice('engine')).toBe(-1);
     expect(w.money).toBe(left);
   });
 
@@ -201,7 +288,7 @@ describe('purchase rules', () => {
     expect(poor.g.paintColor()).toBe(PAINTS[0]?.color);
   });
 
-  it('names the cheapest next upgrade as the goal and says when it is affordable', () => {
+  it('names the cheapest next upgrade as the goal (Engine, Turbo, Tires on a tie) until all are maxed', () => {
     const { g, w } = garage(0);
     const goal: UpgradeGoal = { id: null, level: 0, price: 0, affordable: false };
     g.nextGoal(w.money, goal);
@@ -211,11 +298,11 @@ describe('purchase rules', () => {
     w.money = goal.price;
     expect(g.nextGoal(w.money, goal).affordable).toBe(true);
     g.buyUpgrade('engine', w);
+    expect(g.nextGoal(w.money, goal).id).toBe('turbo');
+    g.state.levels.turbo = 1;
     expect(g.nextGoal(w.money, goal).id).toBe('tires');
     w.money = 100000;
-    g.buyUpgrade('engine', w);
-    g.buyUpgrade('tires', w);
-    g.buyUpgrade('tires', w);
+    for (const id of UPGRADE_IDS) while (g.buyUpgrade(id, w) === 'bought');
     expect(g.nextGoal(w.money, goal).id).toBe(null);
     expect(goal.affordable).toBe(false);
   });

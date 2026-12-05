@@ -6,15 +6,21 @@ export const cameraTuning = {
   pitchDeg: 55,
   /** Visible world width on foot, m. Every aspect ratio sees the same width. */
   widthOnFoot: 14,
-  /** Visible world width while driving, from standstill to top speed, m. */
+  /** Visible world width while driving, from standstill to `widthFullSpeed`, m. */
   widthDrivingMin: 20,
   widthDrivingMax: 28,
+  /**
+   * Speed at which the width reaches max, m/s (≈ Engine Lv5 top speed). Absolute, not a fraction of the
+   * cab's top speed: how much road you need to see depends on how fast you really go. So the slow Lv0 cab
+   * sits closer (~24 m at 12 m/s) and every Engine level visibly widens the view.
+   */
+  widthFullSpeed: 26,
   /** Smoothing of the width (also the walk/drive blend), s. */
   widthSmoothTime: 0.4,
   /** The focus leads the target by this much of its velocity, s. */
   lookAheadTime: 0.35,
-  /** Max look-ahead, m. 8 = 0.35 s at the 23 m/s top speed, so the cap only bites during boosts. */
-  lookAheadMax: 8,
+  /** Max look-ahead, m. 9.5 ≥ 0.35 s at the Engine Lv5 top speed (26.5 m/s), so the cap only bites during boosts. */
+  lookAheadMax: 9.5,
   /** Critically damped follow, s. */
   followSmoothTime: 0.25,
 

@@ -338,6 +338,22 @@ body {
   border-left-color: #e07b54;
 }
 
+/* Always-on garage arrow while nothing is affordable: neutral and quiet, below passengers and destination. */
+.edge-arrow.garageIdle {
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+  opacity: 0.8;
+}
+
+.edge-arrow.garageIdle .edge-arrow-pointer::after {
+  border-left-color: rgba(255, 255, 255, 0.55);
+}
+
+.edge-arrow.garageIdle .edge-arrow-icon {
+  font-size: 18px;
+  filter: saturate(0.3);
+}
+
 .edge-arrow-icon {
   position: absolute;
   inset: 0;
@@ -529,9 +545,11 @@ body {
 }
 
 .shop-level {
+  margin-left: 2px;
   font-size: 13px;
   font-weight: 700;
-  opacity: 0.6;
+  letter-spacing: 2px;
+  color: #e0a21a;
 }
 
 .new-tag {

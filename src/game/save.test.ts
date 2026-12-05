@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignProgress, clearProgress, loadProgress, newProgress, parseSave, SAVE_KEY, saveProgress, serialize, type StorageLike } from './save';
+import { assignProgress, clearProgress, loadProgress, newProgress, parseSave, SAVE_KEY, saveProgress, serialize, v1Refund, type StorageLike } from './save';
 
 function memory(): StorageLike & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -29,7 +29,8 @@ describe('save / load (localStorage)', () => {
     const p = newProgress();
     p.wallet.money = 137;
     p.wallet.ridesDone = 9;
-    p.garage.levels.engine = 2;
+    p.garage.levels.engine = 5;
+    p.garage.levels.turbo = 3;
     p.garage.levels.tires = 1;
     p.garage.paintsOwned.push('mint');
     p.garage.paint = 'mint';
@@ -56,17 +57,17 @@ describe('save / load (localStorage)', () => {
 
   it('clamps tampered values and drops unknown colours', () => {
     const p = parseSave({
-      v: 1,
+      v: 2,
       money: -50,
       ridesDone: 'x',
-      levels: { engine: 99, tires: -1, wings: 3 },
+      levels: { engine: 99, turbo: 2.7, tires: -1, wings: 3 },
       paint: 'gold',
       paintsOwned: ['gold', 'sky', 7],
       coupons: 1e9,
     });
     expect(p.wallet.money).toBe(0);
     expect(p.wallet.ridesDone).toBe(0);
-    expect(p.garage.levels).toEqual({ engine: 2, tires: 0 });
+    expect(p.garage.levels).toEqual({ engine: 5, turbo: 2, tires: 0 });
     expect(p.garage.paintsOwned).toEqual(['classic', 'sky']);
     expect(p.garage.paint).toBe('classic');
     expect(p.garage.coupons).toBeLessThanOrEqual(9);
@@ -84,6 +85,31 @@ describe('save / load (localStorage)', () => {
     assignProgress(live, newProgress());
     expect(wallet.money).toBe(0);
     expect(live.garage.levels.engine).toBe(0);
-    expect(JSON.parse(serialize(live))).toMatchObject({ v: 1, money: 0 });
+    expect(JSON.parse(serialize(live))).toMatchObject({ v: 2, money: 0 });
+  });
+
+  it('migrates a phase-3 (v1) save: keeps money, rides, paints and coupons, refunds old upgrades, levels at 0', () => {
+    const s = memory();
+    s.data.set(
+      SAVE_KEY,
+      JSON.stringify({ v: 1, money: 35, ridesDone: 12, levels: { engine: 2, tires: 1 }, paint: 'mint', paintsOwned: ['classic', 'mint'], coupons: 1 }),
+    );
+    const p = loadProgress(s);
+    // Engine Lv1 + Lv2 ($60 + $120) + Tires Lv1 ($60) come back as money.
+    expect(p.wallet.money).toBe(35 + 240);
+    expect(p.wallet.ridesDone).toBe(12);
+    expect(p.garage.levels).toEqual({ engine: 0, turbo: 0, tires: 0 });
+    expect(p.garage.paint).toBe('mint');
+    expect(p.garage.paintsOwned).toEqual(['classic', 'mint']);
+    expect(p.garage.coupons).toBe(1);
+    // Saving writes v2, and loading that is stable (no second refund).
+    saveProgress(s, p);
+    expect(loadProgress(s)).toEqual(p);
+  });
+
+  it('a tampered v1 refund is clamped to the old max (Lv2 each)', () => {
+    expect(v1Refund({ engine: 99, tires: 99 })).toBe(360);
+    expect(v1Refund(null)).toBe(0);
+    expect(v1Refund({ engine: 'x' })).toBe(0);
   });
 });

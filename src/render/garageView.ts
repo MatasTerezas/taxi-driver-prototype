@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { palette } from '../config/render';
+import type { GarageSignTuning } from '../config/ui';
 import type { TownGrid } from '../world/townGrid';
 
 const padVertex = /* glsl */ `
@@ -31,25 +32,30 @@ void main() {
 `;
 
 function signTexture(): THREE.CanvasTexture {
+  // 2× the old 256×96 board, so it stays crisp at phone pixel ratios.
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 96;
+  c.width = 512;
+  c.height = 192;
   const g = c.getContext('2d');
   if (g) {
     g.fillStyle = `#${palette.garage.toString(16).padStart(6, '0')}`;
     g.beginPath();
     // roundRect is missing on iOS < 16: fall back to a square board.
-    if (typeof g.roundRect === 'function') g.roundRect(6, 6, 244, 84, 26);
-    else g.rect(6, 6, 244, 84);
+    if (typeof g.roundRect === 'function') g.roundRect(10, 10, 492, 172, 52);
+    else g.rect(10, 10, 492, 172);
     g.fill();
-    g.lineWidth = 6;
+    g.lineWidth = 12;
     g.strokeStyle = '#ffffff';
     g.stroke();
-    g.fillStyle = '#ffffff';
-    g.font = '800 44px system-ui, sans-serif';
+    // A dark outline under the white text, so it reads over bright ground too.
+    g.font = '900 88px system-ui, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('\u{1F527} GARAGE', 128, 52);
+    g.lineWidth = 10;
+    g.strokeStyle = 'rgba(60, 30, 20, 0.55)';
+    g.strokeText('\u{1F527} GARAGE', 256, 102);
+    g.fillStyle = '#ffffff';
+    g.fillText('\u{1F527} GARAGE', 256, 102);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -67,7 +73,6 @@ export class GarageView {
   readonly padZ: number;
   private readonly sign: THREE.Mesh;
   private readonly signMat: THREE.MeshBasicMaterial;
-  private readonly signHeight = 10;
   private readonly uniforms = {
     uTime: { value: 0 },
     uHot: { value: 0 },
@@ -77,7 +82,10 @@ export class GarageView {
   private time = 0;
   private hot = 0;
 
-  constructor(grid: TownGrid) {
+  constructor(
+    grid: TownGrid,
+    private readonly t: GarageSignTuning,
+  ) {
     let minC = Infinity;
     let maxC = -Infinity;
     let minR = Infinity;
@@ -109,28 +117,28 @@ export class GarageView {
     pad.position.set(this.padX, 0.06, this.padZ);
     pad.renderOrder = 2;
 
-    // The sign floats over the garage building, just behind the pad, and reads through buildings.
-    // It is a far-field landmark: near the pad it fades out (the pad border takes over), so it never
-    // covers the cab or the buttons.
+    // The sign stands on the garage's front wall (the pad's south edge) and reads through buildings.
+    // A landmark: fully readable whenever it is on screen. Only with the player on the pad does it fade
+    // (the pad border and the shop take over), so it never covers the cab or the panel.
     this.signMat = new THREE.MeshBasicMaterial({ map: signTexture(), transparent: true, depthTest: false, depthWrite: false });
-    this.sign = new THREE.Mesh(new THREE.PlaneGeometry(6, 2.25), this.signMat);
-    this.sign.position.set(this.padX, this.signHeight, this.padZ + d * 0.9);
+    this.sign = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.signMat);
+    this.sign.position.set(this.padX, t.elevation, this.padZ + d * 0.5);
     this.sign.renderOrder = 6;
     this.root.add(pad, this.sign);
   }
 
-  update(frameDt: number, affordable: boolean, camQuat: THREE.Quaternion, focusX: number, focusZ: number): void {
+  /** `playerX/Z`: the cab while driving, the driver on foot. */
+  update(frameDt: number, affordable: boolean, camQuat: THREE.Quaternion, playerX: number, playerZ: number): void {
+    const t = this.t;
     this.time += frameDt;
-    const dist = Math.hypot(focusX - this.padX, focusZ - this.padZ);
-    const fade = Math.min(1, Math.max(0, (dist - 18) / 14));
-    this.signMat.opacity = fade;
-    this.sign.visible = fade > 0.01;
+    const k = Math.min(1, Math.hypot(playerX - this.padX, playerZ - this.padZ) / t.fadeRadius);
+    this.signMat.opacity = t.minOpacity + (1 - t.minOpacity) * k * k;
     this.hot += ((affordable ? 1 : 0) - this.hot) * Math.min(1, frameDt * 4);
     this.uniforms.uTime.value = this.time;
     this.uniforms.uHot.value = this.hot;
     this.sign.quaternion.copy(camQuat);
     const s = 1 + this.hot * 0.12 * (0.5 + 0.5 * Math.sin(this.time * 6));
-    this.sign.scale.set(s, s, 1);
-    this.sign.position.y = this.signHeight + this.hot * 0.4 * Math.sin(this.time * 3);
+    this.sign.scale.set(t.width * s, t.height * s, 1);
+    this.sign.position.y = t.elevation + this.hot * 0.4 * Math.sin(this.time * 3);
   }
 }

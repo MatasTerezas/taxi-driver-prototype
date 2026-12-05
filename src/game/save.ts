@@ -17,7 +17,7 @@ export interface Progress {
 }
 
 interface SaveData {
-  v: 1;
+  v: 2;
   money: number;
   ridesDone: number;
   levels: Record<string, number>;
@@ -28,6 +28,23 @@ interface SaveData {
 
 export function newProgress(): Progress {
   return { wallet: { money: 0, ridesDone: 0 }, garage: newGarageState() };
+}
+
+/**
+ * v1 (phase 3) had Engine/Tires Lv1–2 with a different meaning. Those levels can't map onto the new
+ * Lv0–5 curves, so a v1 save keeps money, rides and paints and gets back what its upgrades cost
+ * (the v1 prices, $60 and $120 per upgrade); levels restart at 0 (DESIGN §7 save).
+ */
+const V1_LEVEL_PRICES = [60, 120];
+
+export function v1Refund(levels: unknown): number {
+  if (!levels || typeof levels !== 'object') return 0;
+  let refund = 0;
+  for (const id of ['engine', 'tires']) {
+    const lv = count((levels as Record<string, unknown>)[id], V1_LEVEL_PRICES.length);
+    for (let i = 0; i < lv; i++) refund += V1_LEVEL_PRICES[i] ?? 0;
+  }
+  return refund;
 }
 
 function count(v: unknown, max = Number.MAX_SAFE_INTEGER): number {
@@ -41,12 +58,16 @@ function count(v: unknown, max = Number.MAX_SAFE_INTEGER): number {
 export function parseSave(raw: unknown): Progress {
   const p = newProgress();
   if (!raw || typeof raw !== 'object') return p;
-  const d = raw as Partial<SaveData>;
-  if (d.v !== 1) return p;
+  const d = raw as Partial<Omit<SaveData, 'v'>> & { v?: unknown };
+  if (d.v !== 1 && d.v !== 2) return p;
   p.wallet.money = count(d.money);
   p.wallet.ridesDone = count(d.ridesDone);
-  const levels = d.levels && typeof d.levels === 'object' ? d.levels : {};
-  for (const id of UPGRADE_IDS) p.garage.levels[id] = count(levels[id], maxLevel(id));
+  if (d.v === 1) {
+    p.wallet.money += v1Refund(d.levels);
+  } else {
+    const levels = d.levels && typeof d.levels === 'object' ? d.levels : {};
+    for (const id of UPGRADE_IDS) p.garage.levels[id] = count(levels[id], maxLevel(id));
+  }
   const known = new Set(PAINTS.map((x) => x.id));
   const owned = Array.isArray(d.paintsOwned) ? d.paintsOwned.filter((x): x is string => typeof x === 'string' && known.has(x)) : [];
   p.garage.paintsOwned = [...new Set([DEFAULT_PAINT, ...owned])];
@@ -57,7 +78,7 @@ export function parseSave(raw: unknown): Progress {
 
 export function serialize(p: Progress): string {
   const data: SaveData = {
-    v: 1,
+    v: 2,
     money: p.wallet.money,
     ridesDone: p.wallet.ridesDone,
     levels: { ...p.garage.levels },

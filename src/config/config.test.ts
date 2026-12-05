@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { applyUpgrades } from '../game/garage';
 import { distanceForWidth } from '../render/cameraRig';
 import { cameraTuning } from './camera';
 import { carTuning } from './car';
@@ -6,9 +7,9 @@ import { footTuning } from './foot';
 import { inputTuning } from './input';
 import { juiceTuning } from './juice';
 import { ridesTuning } from './rides';
-import { shopTuning, UPGRADES } from './shop';
+import { shopTuning, upgradeTuning } from './shop';
 import { TILE_RULES, TILE_SIZE } from './town';
-import { hudTuning, rideViewTuning } from './ui';
+import { garageSignTuning, hudTuning, rideViewTuning } from './ui';
 
 const all = {
   car: carTuning,
@@ -20,6 +21,8 @@ const all = {
   hud: hudTuning,
   rideView: rideViewTuning,
   shop: shopTuning,
+  upgrades: upgradeTuning,
+  garageSign: garageSignTuning,
 };
 
 describe('tuning config', () => {
@@ -46,7 +49,8 @@ describe('tuning config', () => {
   it('orders ranges sensibly', () => {
     expect(cameraTuning.widthDrivingMin).toBeLessThan(cameraTuning.widthDrivingMax);
     expect(carTuning.driftExitAngle).toBeLessThan(carTuning.driftEnterAngle);
-    expect(carTuning.handbrakeDriftMinSpeed).toBeLessThan(carTuning.driftMinSpeed);
+    expect(carTuning.handbrakeDriftMinSpeedFrac).toBeLessThan(carTuning.driftMinSpeedFrac);
+    expect(carTuning.driftMinSpeedFrac).toBeLessThan(1);
     expect(carTuning.driftGrip).toBeLessThan(carTuning.grip);
   });
 });
@@ -64,22 +68,23 @@ describe('ride tuning (R2)', () => {
     expect(ridesTuning.boardMinTime).toBeLessThanOrEqual(ridesTuning.boardMaxTime);
   });
 
-  it('gives a forgiving release window at top speed to stop inside the pickup radius', () => {
+  it('gives a forgiving release window at top speed at every Engine level (Lv0 ~1.2 s, Lv5 > 0.5 s)', () => {
     // Cab in the curb lane (where the drop zone sits), passenger mid-sidewalk: lateral gap between them.
     const lateral = TILE_SIZE / 2 - ridesTuning.dropCurbOffset + (TILE_RULES.B?.footInset ?? 0) / 2;
     const along = Math.sqrt(ridesTuning.pickupRadius ** 2 - lateral ** 2);
     // The stop (v² / 2a) lands inside the radius if the release falls in a stretch 2·along long,
-    // centred one stopping distance before the passenger. As time at top speed:
-    const windowS = (2 * along) / carTuning.maxSpeed;
-    expect(windowS).toBeGreaterThan(0.5);
-    // With Engine Lv2 the top speed is higher, so the window at *its* top speed shrinks (~0.5 s).
-    // Still workable: most stops start below top speed, and a player who bought Lv2 has had practice.
-    const lv2Top = carTuning.maxSpeed * (UPGRADES.engine.levels[1]?.mul.maxSpeed ?? 1);
-    expect((2 * along) / lv2Top).toBeGreaterThan(0.45);
+    // centred one stopping distance before the passenger. As time at top speed (brakes don't change it):
+    for (let level = 0; level <= 5; level++) {
+      const top = applyUpgrades(carTuning, { engine: level, turbo: 0, tires: 0 }, { ...carTuning }).maxSpeed;
+      expect((2 * along) / top, `Engine Lv${level}`).toBeGreaterThan(0.5);
+    }
+    expect((2 * along) / carTuning.maxSpeed).toBeGreaterThan(1.1);
   });
 
-  it('keeps the camera look-ahead at ~0.35 s up to top speed', () => {
-    expect(cameraTuning.lookAheadMax).toBeGreaterThanOrEqual(cameraTuning.lookAheadTime * carTuning.maxSpeed - 0.1);
+  it('keeps the camera look-ahead at ~0.35 s up to the Engine Lv5 top speed, and widens up to it', () => {
+    expect(cameraTuning.lookAheadMax).toBeGreaterThanOrEqual(cameraTuning.lookAheadTime * upgradeTuning.engineMaxSpeedLv5 - 0.1);
+    expect(cameraTuning.widthFullSpeed).toBeLessThanOrEqual(upgradeTuning.engineMaxSpeedLv5);
+    expect(cameraTuning.widthFullSpeed).toBeGreaterThan(carTuning.maxSpeed);
   });
 });
 

@@ -34,7 +34,7 @@ function input(dirX: number, dirZ: number, magnitude: number, brake = false): In
  * path at Lv0 (as the game does), so these tests prove the base handling is unchanged by the shop.
  */
 function car(): Car {
-  const c = new Car(applyUpgrades(carTuning, { engine: 0, tires: 0 }, { ...carTuning }));
+  const c = new Car(applyUpgrades(carTuning, { engine: 0, turbo: 0, tires: 0 }, { ...carTuning }));
   c.teleport(0, 0, 0);
   return c;
 }
@@ -44,18 +44,16 @@ function drive(c: Car, inp: InputState, seconds: number, w = world()): void {
 }
 
 describe('Car controller (R3 numbers from DESIGN §6)', () => {
-  it('reaches ~54% of top speed (~12 m/s) in 1 s, and ~70% by ~1.6 s', () => {
+  it('Lv0 (phase 4 base): ~39% of the 12 m/s top speed in 1 s, ~90% by ~4.6 s', () => {
     const c = car();
     drive(c, input(0, 1, 1), 1);
-    expect(c.speed / carTuning.maxSpeed).toBeGreaterThan(0.48);
-    expect(c.speed / carTuning.maxSpeed).toBeLessThan(0.6);
-    // Never slower off the line than the first tuning (11.2 m/s at 1 s).
-    expect(c.speed).toBeGreaterThan(11);
-    drive(c, input(0, 1, 1), 0.6);
-    expect(c.speed / carTuning.maxSpeed).toBeGreaterThan(0.68);
+    expect(c.speed / carTuning.maxSpeed).toBeGreaterThan(0.35);
+    expect(c.speed / carTuning.maxSpeed).toBeLessThan(0.45);
+    drive(c, input(0, 1, 1), 3.6);
+    expect(c.speed / carTuning.maxSpeed).toBeGreaterThan(0.88);
   });
 
-  it('stops within ~0.85 s and ~10 m of letting go at top speed', () => {
+  it('Lv0 stops within ~0.5 s and ~3 m of letting go at top speed', () => {
     const c = car();
     drive(c, input(0, 1, 1), 6);
     const z0 = c.z;
@@ -64,12 +62,12 @@ describe('Car controller (R3 numbers from DESIGN §6)', () => {
       c.step(input(0, 1, 0), DT, world());
       t += DT;
     }
-    expect(t).toBeLessThan(0.9);
-    // Rides rely on this: overshoot from top speed stays near the pickup radius (config/rides.ts).
-    expect(c.z - z0).toBeLessThan(10.5);
+    expect(t).toBeLessThan(0.5);
+    // Rides rely on this: overshoot from top speed stays well inside the pickup radius (config/rides.ts).
+    expect(c.z - z0).toBeLessThan(3);
   });
 
-  it('handbrake going straight stops in ~0.45 s from top speed', () => {
+  it('handbrake going straight stops in under 0.5 s from top speed', () => {
     const c = car();
     drive(c, input(0, 1, 1), 6);
     let t = 0;
@@ -117,9 +115,9 @@ describe('Car controller (R3 numbers from DESIGN §6)', () => {
 
   it('handbrake in a turn starts a drift at lower speed', () => {
     const c = car();
-    drive(c, input(0, 1, 0.4), 2);
-    expect(c.speed).toBeLessThan(carTuning.driftMinSpeed);
-    expect(c.speed).toBeGreaterThan(carTuning.handbrakeDriftMinSpeed);
+    drive(c, input(0, 1, 0.45), 3);
+    expect(c.speed).toBeLessThan(carTuning.driftMinSpeedFrac * carTuning.maxSpeed);
+    expect(c.speed).toBeGreaterThan(carTuning.handbrakeDriftMinSpeedFrac * carTuning.maxSpeed);
     c.step(input(1, 0, 1, true), DT, world());
     expect(c.drifting).toBe(true);
     expect(c.driftUsedHandbrake).toBe(true);
@@ -138,10 +136,12 @@ describe('Car controller (R3 numbers from DESIGN §6)', () => {
     expect(bump).toBeGreaterThan(carTuning.bumpMinSpeed);
   });
 
-  it('does not tunnel through a wall at top speed plus the largest drift boost', () => {
-    const c = car();
+  it('does not tunnel through a wall at the Lv5 top speed plus the largest drift boost', () => {
+    const t = applyUpgrades(carTuning, { engine: 5, turbo: 5, tires: 5 }, { ...carTuning });
+    const c = new Car(t);
+    c.teleport(0, 0, 0);
     const w = world(20);
-    const fastest = carTuning.maxSpeed + carTuning.boostMax * carTuning.handbrakeBoostMul;
+    const fastest = t.maxSpeed + t.boostMaxFrac * t.maxSpeed * t.handbrakeBoostMul;
     c.vz = fastest;
     for (let i = 0; i < 120; i++) {
       c.step(input(0, 1, 1), DT, w);

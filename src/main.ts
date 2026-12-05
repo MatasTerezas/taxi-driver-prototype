@@ -7,7 +7,7 @@ import { footTuning } from './config/foot';
 import { juiceTuning } from './config/juice';
 import { ridesTuning } from './config/rides';
 import { shopTuning, type UpgradeId } from './config/shop';
-import { hudTuning, rideViewTuning } from './config/ui';
+import { garageSignTuning, hudTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
 import { FixedLoop } from './core/loop';
 import { clamp, clamp01, lerp } from './core/math';
@@ -55,7 +55,7 @@ const tireMarks = new TireMarks(juiceTuning);
 const smoke = new Smoke(juiceTuning);
 const passengerView = new PassengerView(ridesTuning.passengerPool, ridesTuning, rideViewTuning, shadowTexture());
 const routeView = new RouteView(game.graph, ridesTuning, rideViewTuning);
-const garageView = new GarageView(grid);
+const garageView = new GarageView(grid, garageSignTuning);
 carView.setPaint(game.garage.paintColor());
 stage.scene.add(
   buildTownView(grid),
@@ -138,7 +138,8 @@ function updateArrows(): void {
     for (const p of r.passengers) if (p.state === 'hailing') arrows.point(p.x, p.z, 'passenger', w, h);
   }
   if (game.mode === 'foot') arrows.point(game.car.x, game.car.z, 'cab', w, h);
-  if (goal.affordable && !game.shop.open) arrows.point(garageView.padX, garageView.padZ, 'garage', w, h);
+  // Always findable (paint needs the garage even when everything is maxed); lit only when something is affordable.
+  if (!game.shop.open) arrows.point(garageView.padX, garageView.padZ, goal.affordable ? 'garage' : 'garageIdle', w, h);
   arrows.end();
 }
 
@@ -151,7 +152,7 @@ function updateCameraTarget(alpha: number): void {
     camTarget.z = lerp(c.prevZ, c.z, alpha);
     camTarget.vx = c.vx;
     camTarget.vz = c.vz;
-    const s = clamp01(c.speed / carTuning.maxSpeed);
+    const s = clamp01(c.speed / cameraTuning.widthFullSpeed);
     camTarget.width = lerp(cameraTuning.widthDrivingMin, cameraTuning.widthDrivingMax, s);
     if (game.shop.open) camTarget.z -= shopTuning.cameraShift;
   } else {
@@ -242,7 +243,8 @@ const loop = new FixedLoop({
       if (navigator.vibrate && input.hasHadInput) navigator.vibrate(20 + strength * 30);
     }
     if (ev.boost > 0) {
-      const strength = clamp01(ev.boost / carTuning.boostMax);
+      const t = game.carTuning;
+      const strength = clamp01(ev.boost / (t.boostMaxFrac * t.maxSpeed));
       rig.shake(cameraTuning.shakeOnBoost * (0.5 + strength));
       rig.kickZoom(ev.boost * cameraTuning.zoomKickPerBoost);
       audio.boost(strength);
@@ -292,7 +294,9 @@ const loop = new FixedLoop({
     rideHud.update(frameDt, game.rides);
     // Goals follow the counter as shown, so "ready!" lands with the coins, not before them.
     game.garage.nextGoal(rideHud.displayedMoney, goal);
-    garageView.update(frameDt, goal.affordable, stage.camera.quaternion, camTarget.x, camTarget.z);
+    const px = driving || game.mode === 'hopIn' ? cabX : lerp(game.walker.prevX, game.walker.x, alpha);
+    const pz = driving || game.mode === 'hopIn' ? cabZ : lerp(game.walker.prevZ, game.walker.z, alpha);
+    garageView.update(frameDt, goal.affordable, stage.camera.quaternion, px, pz);
     shopPanel.setOpen(game.shop.open, wallet.money, input.keyboardUsedLast);
     shopPanel.update(frameDt, wallet.money);
     goalHint.update(rideHud.moneyShown && !game.shop.open, goal, rideHud.displayedMoney);
@@ -302,8 +306,8 @@ const loop = new FixedLoop({
     input.updateView();
     audio.updateDriving(
       driving && !paused,
-      // Past 1 with Engine upgrades: the engine keeps revving higher, an audible upgrade.
-      clamp(Math.abs(car.forwardSpeed) / carTuning.maxSpeed, 0, 1.4),
+      // 1 at the Lv0 top speed; Engine levels rev past it (up to ~1.4 at Lv5), an audible upgrade.
+      clamp(Math.abs(car.forwardSpeed) / ((carTuning.maxSpeed + game.carTuning.maxSpeed) / 2), 0, 1.4),
       input.state.magnitude,
       clamp01((Math.abs(car.lateralSpeed) - carTuning.slipForEffects * 0.5) / 6),
     );
