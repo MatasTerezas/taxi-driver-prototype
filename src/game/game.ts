@@ -1,12 +1,15 @@
 import { carTuning } from '../config/car';
 import { footTuning } from '../config/foot';
+import { ridesTuning } from '../config/rides';
 import { SPAWN } from '../config/town';
 import { wrapAngle } from '../core/math';
 import type { InputState } from '../input/input';
 import type { CollisionWorld } from '../world/collision';
+import { findCurbSpots, RoadGraph } from '../world/roadGraph';
 import type { TownGrid } from '../world/townGrid';
 import { Car } from './car';
 import { EnterRing } from './enterRing';
+import { RideSystem } from './rides';
 import { Walker, type BlockingCircle } from './walker';
 
 export type Mode = 'foot' | 'hopIn' | 'drive';
@@ -20,13 +23,16 @@ export interface FrameEvents {
 }
 
 /**
- * Top-level game state for phase 1: walk ↔ drive (R1). Every mode has an exit
- * (DESIGN §10): foot → ring → hopIn → drive → Exit (when stopped) → foot.
+ * Top-level game state: walk ↔ drive (R1) and rides (R2). Every mode has an exit
+ * (DESIGN §10): foot → ring → hopIn → drive → Exit (when stopped) → foot. Rides run alongside
+ * (src/game/rides.ts); a passenger aboard waits while the driver is on foot.
  */
 export class Game {
   readonly car = new Car(carTuning);
   readonly walker = new Walker(footTuning);
   readonly ring = new EnterRing();
+  readonly graph: RoadGraph;
+  readonly rides: RideSystem;
   mode: Mode = 'foot';
   /** 0–1 during the hop-in animation. */
   hopProgress = 0;
@@ -49,6 +55,8 @@ export class Game {
     private readonly grid: TownGrid,
     private readonly world: CollisionWorld,
   ) {
+    this.graph = new RoadGraph(grid);
+    this.rides = new RideSystem(this.graph, findCurbSpots(grid, this.graph, ridesTuning.dropCurbOffset), ridesTuning, footTuning);
     this.spawn();
   }
 
@@ -74,6 +82,7 @@ export class Game {
         this.stepDrive(input, dt);
         break;
     }
+    this.rides.step(dt, this.car, this.mode === 'drive');
   }
 
   consumeEvents(): void {
@@ -104,6 +113,7 @@ export class Game {
     }
     const eastWest = g.isRoad(bestCol - 1, bestRow) || g.isRoad(bestCol + 1, bestRow);
     this.car.teleport(g.centerX(bestCol), g.centerZ(bestRow), eastWest ? Math.PI / 2 : Math.PI);
+    this.rides.cancelBoarding();
     if (this.mode === 'hopIn') this.mode = 'drive';
     this.updateDoor();
   }

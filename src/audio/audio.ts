@@ -99,6 +99,35 @@ export class GameAudio {
     src.stop(now + 0.45);
   }
 
+  /** Cash "ka-ching" (DESIGN §6.5): two bright blips, a third for a tip. */
+  coin(withTip: boolean): void {
+    this.blip(1320, 0, 0.09, 0.16);
+    this.blip(1760, 0.07, 0.16, 0.16);
+    if (withTip) this.blip(2350, 0.16, 0.2, 0.12);
+  }
+
+  /** A passenger starts boarding: a soft rising two-note chime. */
+  chime(): void {
+    this.blip(660, 0, 0.12, 0.1);
+    this.blip(880, 0.09, 0.18, 0.1);
+  }
+
+  private blip(freq: number, delay: number, duration: number, volume: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const t0 = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(volume, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.connect(g).connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.02);
+  }
+
   private noiseBurst(duration: number, type: BiquadFilterType, freq: number, volume: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.noise) return;

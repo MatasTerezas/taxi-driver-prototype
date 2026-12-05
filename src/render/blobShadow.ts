@@ -4,7 +4,7 @@ import { palette } from '../config/render';
 let sharedTexture: THREE.Texture | null = null;
 
 /** Soft radial gradient, made once and shared (DESIGN §12: blob shadows, no shadow maps). */
-function shadowTexture(): THREE.Texture {
+export function shadowTexture(): THREE.Texture {
   if (sharedTexture) return sharedTexture;
   const size = 64;
   const canvas = document.createElement('canvas');

@@ -1,0 +1,87 @@
+/**
+ * Ride system tuning (R2, DESIGN §4, §7, §10). Flat numbers, so lil-gui and the JSON export see them.
+ * Distances in m, times in s, money in $.
+ */
+export const ridesTuning = {
+  // --- Hailing passengers (free roam) ---
+  /** Hailing passengers kept in town at once (DESIGN §12 caps waiting passengers at 4). */
+  maxHailing: 3,
+  /** Seconds between spawns while below maxHailing. */
+  spawnInterval: 2.5,
+  /** Spawn no closer to the cab than this (not on top of the player)... */
+  spawnMinDistance: 25,
+  /** ...and preferably no farther than this (findable). Relaxed if nothing fits. */
+  spawnMaxDistance: 120,
+  /** Keep hailing passengers this far apart, so each gets its own street corner. */
+  spawnSpacing: 30,
+  /** A hailing passenger this old and this far from the cab is replaced elsewhere (DESIGN §10). */
+  hailTimeout: 90,
+  hailDespawnDistance: 50,
+
+  // --- Pickup ---
+  /**
+   * Stop with the cab centre this close to a hailing passenger to pick them up. DESIGN said ~6 m; at the
+   * 23 m/s top speed a release stops in ~10 m, so 8 m keeps an early release from overshooting.
+   */
+  pickupRadius: 8,
+  /** The cab must be stopped this long first, so rolling past doesn't count. */
+  stopConfirmTime: 0.1,
+  /** Passenger walk speed to the door; boarding time = distance / speed, clamped. */
+  boardWalkSpeed: 7,
+  boardMinTime: 0.5,
+  boardMaxTime: 1.2,
+  /** Driving faster than this during boarding cancels it; the passenger walks back. */
+  boardCancelSpeed: 1.5,
+  /** Walking speed of passengers going back to their spot or leaving after a ride. */
+  walkSpeed: 3.5,
+
+  // --- Destination and route ---
+  /** Ride length along the roads, m. Fare and par time follow it. */
+  rideMinDistance: 120,
+  rideMaxDistance: 320,
+  /** Drop-off zone radius around its centre on the road, m. */
+  dropRadius: 4.5,
+  /** The zone sits this far from the road-tile centre toward the curb, m. */
+  dropCurbOffset: 2,
+  /** After a drop-off the passenger walks to the curb, then fades out. */
+  leaveTime: 0.9,
+  fadeTime: 0.35,
+
+  // --- Fare (DESIGN §7: ~$10–25 per ride) ---
+  fareBase: 6,
+  farePerMeter: 0.05,
+  /** Par time = route length / parSpeed + parGrace. Average speed incl. corners, not top speed. */
+  parSpeed: 10,
+  parGrace: 4,
+
+  // --- Pooling ---
+  /** Passenger slots: maxHailing + 1 riding + 1 leaving. */
+  passengerPool: 5,
+};
+
+export type RidesTuning = typeof ridesTuning;
+
+/**
+ * Tip rules as data (DESIGN §7). `kind` picks the strategy in src/game/tips.ts; objectives swap the
+ * rule by id. Percentages are of the fare.
+ */
+export const TIP_RULES = {
+  /** Regular townsfolk: starts at +30 %, drains slowly after par time, and while the driver is out. */
+  regular: { kind: 'draining', startPct: 0.3, drainPctPerSec: 0.015, waitDrainPctPerSec: 0.03 },
+} as const satisfies Record<string, TipRuleData>;
+
+export type TipRuleId = keyof typeof TIP_RULES;
+
+export interface DrainingTipData {
+  kind: 'draining';
+  startPct: number;
+  /** Drain per second after par time. */
+  drainPctPerSec: number;
+  /** Drain per second while the driver is out of the cab with the passenger waiting (DESIGN §4). */
+  waitDrainPctPerSec: number;
+}
+
+export type TipRuleData = DrainingTipData;
+
+/** The free-roam passenger's rule. */
+export const DEFAULT_TIP_RULE: TipRuleId = 'regular';

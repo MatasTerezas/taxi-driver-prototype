@@ -5,8 +5,20 @@ import { carTuning } from './car';
 import { footTuning } from './foot';
 import { inputTuning } from './input';
 import { juiceTuning } from './juice';
+import { ridesTuning } from './rides';
+import { TILE_RULES, TILE_SIZE } from './town';
+import { hudTuning, rideViewTuning } from './ui';
 
-const all = { car: carTuning, camera: cameraTuning, foot: footTuning, input: inputTuning, juice: juiceTuning };
+const all = {
+  car: carTuning,
+  camera: cameraTuning,
+  foot: footTuning,
+  input: inputTuning,
+  juice: juiceTuning,
+  rides: ridesTuning,
+  hud: hudTuning,
+  rideView: rideViewTuning,
+};
 
 describe('tuning config', () => {
   it('every value is a finite number or boolean (so sliders and JSON export work)', () => {
@@ -34,6 +46,34 @@ describe('tuning config', () => {
     expect(carTuning.driftExitAngle).toBeLessThan(carTuning.driftEnterAngle);
     expect(carTuning.handbrakeDriftMinSpeed).toBeLessThan(carTuning.driftMinSpeed);
     expect(carTuning.driftGrip).toBeLessThan(carTuning.grip);
+  });
+});
+
+describe('ride tuning (R2)', () => {
+  it('has a passenger slot for every hailing passenger plus one riding and one leaving', () => {
+    expect(ridesTuning.passengerPool).toBeGreaterThanOrEqual(ridesTuning.maxHailing + 2);
+    // DESIGN §12: at most 4 waiting passengers.
+    expect(ridesTuning.maxHailing).toBeLessThanOrEqual(4);
+  });
+
+  it('keeps ranges ordered', () => {
+    expect(ridesTuning.spawnMinDistance).toBeLessThan(ridesTuning.spawnMaxDistance);
+    expect(ridesTuning.rideMinDistance).toBeLessThan(ridesTuning.rideMaxDistance);
+    expect(ridesTuning.boardMinTime).toBeLessThanOrEqual(ridesTuning.boardMaxTime);
+  });
+
+  it('gives a forgiving release window at top speed to stop inside the pickup radius', () => {
+    // Cab in the curb lane (where the drop zone sits), passenger mid-sidewalk: lateral gap between them.
+    const lateral = TILE_SIZE / 2 - ridesTuning.dropCurbOffset + (TILE_RULES.B?.footInset ?? 0) / 2;
+    const along = Math.sqrt(ridesTuning.pickupRadius ** 2 - lateral ** 2);
+    // The stop (v² / 2a) lands inside the radius if the release falls in a stretch 2·along long,
+    // centred one stopping distance before the passenger. As time at top speed:
+    const windowS = (2 * along) / carTuning.maxSpeed;
+    expect(windowS).toBeGreaterThan(0.5);
+  });
+
+  it('keeps the camera look-ahead at ~0.35 s up to top speed', () => {
+    expect(cameraTuning.lookAheadMax).toBeGreaterThanOrEqual(cameraTuning.lookAheadTime * carTuning.maxSpeed - 0.1);
   });
 });
 

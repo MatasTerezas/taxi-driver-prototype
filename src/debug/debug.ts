@@ -4,6 +4,7 @@ import { carTuning } from '../config/car';
 import { footTuning } from '../config/foot';
 import { inputTuning } from '../config/input';
 import { juiceTuning } from '../config/juice';
+import { ridesTuning } from '../config/rides';
 import type { Game } from '../game/game';
 import type { Stage } from '../render/stage';
 
@@ -15,7 +16,48 @@ export function tuningSnapshot(): Record<string, unknown> {
     foot: footTuning,
     input: inputTuning,
     juice: juiceTuning,
+    rides: ridesTuning,
   };
+}
+
+/** Slider values survive reloads in ?debug only; the normal game always runs the config defaults. */
+const STORAGE_KEY = 'taxi-debug-tuning-v1';
+
+type Groups = Record<string, Record<string, unknown>>;
+
+/** Copies saved values onto the live config objects; only known keys of the same type. Returns how many. */
+export function applySaved(target: Groups, saved: unknown): number {
+  if (!saved || typeof saved !== 'object') return 0;
+  let n = 0;
+  for (const [group, values] of Object.entries(saved as Groups)) {
+    const live = target[group];
+    if (!live || !values || typeof values !== 'object') continue;
+    for (const [key, v] of Object.entries(values)) {
+      if (key in live && typeof live[key] === typeof v && (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'boolean')) {
+        if (live[key] !== v) n++;
+        live[key] = v;
+      }
+    }
+  }
+  return n;
+}
+
+function loadSaved(): unknown {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as unknown) : null;
+  } catch {
+    // Private mode or corrupt JSON: run with the defaults.
+    return null;
+  }
+}
+
+function save(): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tuningSnapshot()));
+  } catch {
+    // Storage full or blocked: sliders still work for this session.
+  }
 }
 
 export interface DebugHooks {
@@ -23,6 +65,8 @@ export interface DebugHooks {
   stage: Stage;
   resetCab(): void;
   cameraWidth(): number;
+  spawnPassenger(): void;
+  skipRide(): void;
 }
 
 /**
@@ -30,13 +74,22 @@ export interface DebugHooks {
  * normal bundle. Shows fps / frame ms / draw calls / triangles and live tuning sliders.
  */
 export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: number) => void {
+  // Console handle for inspecting state on a phone or in the headless smoke test (?debug only).
+  (window as unknown as { taxiDebug: DebugHooks }).taxiDebug = hooks;
+
   const stats = document.createElement('div');
   stats.id = 'debug-stats';
   frame.appendChild(stats);
 
+  // Defaults are captured before saved values are applied, for "Reset to defaults".
+  const defaults = JSON.parse(JSON.stringify(tuningSnapshot())) as Groups;
+  const restored = applySaved(tuningSnapshot() as Groups, loadSaved());
+  if (restored > 0) toast(`Debug: ${restored} saved slider value${restored > 1 ? 's' : ''} restored`);
+
   const gui = new GUI({ title: 'Tuning', container: frame });
   gui.domElement.style.position = 'absolute';
-  gui.domElement.style.top = '64px';
+  // Below the top HUD row and the ride pill.
+  gui.domElement.style.top = '116px';
   gui.domElement.style.right = '0';
   gui.close();
 
@@ -44,14 +97,31 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   addNumbers(gui.addFolder('Camera'), cameraTuning);
   addNumbers(gui.addFolder('On foot'), footTuning);
   addNumbers(gui.addFolder('Input'), inputTuning);
+  addNumbers(gui.addFolder('Rides'), ridesTuning);
   gui.folders.forEach((f) => f.close());
+  gui.onFinishChange(save);
 
   const actions = {
+    spawnPassenger: (): void => hooks.spawnPassenger(),
+    skipRide: (): void => hooks.skipRide(),
     copyConfig: (): void => copyText(JSON.stringify(tuningSnapshot(), null, 2)),
     resetCab: (): void => hooks.resetCab(),
+    resetDefaults: (): void => {
+      applySaved(tuningSnapshot() as Groups, defaults);
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Nothing saved to remove.
+      }
+      gui.controllersRecursive().forEach((c) => c.updateDisplay());
+      toast('Tuning reset to defaults');
+    },
   };
+  gui.add(actions, 'spawnPassenger').name('Spawn passenger now');
+  gui.add(actions, 'skipRide').name('Skip ride');
   gui.add(actions, 'copyConfig').name('Copy config JSON');
   gui.add(actions, 'resetCab').name('Reset cab');
+  gui.add(actions, 'resetDefaults').name('Reset to defaults');
 
   let frames = 0;
   let acc = 0;
@@ -64,10 +134,13 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
     const info = hooks.stage.renderer.info.render;
     const car = hooks.game.car;
     const speed = hooks.game.mode === 'drive' ? car.speed : hooks.game.walker.speed;
+    const r = hooks.game.rides;
     stats.textContent =
       `${Math.round(frames / acc)} fps  ${((acc / frames) * 1000).toFixed(1)} ms (max ${(worst * 1000).toFixed(0)})\n` +
       `draws ${info.calls}  tris ${(info.triangles / 1000).toFixed(1)}k  px ${hooks.stage.pixelRatio}\n` +
       `${hooks.game.mode}  ${speed.toFixed(1)} m/s  w ${hooks.cameraWidth().toFixed(1)} m\n` +
+      `ride ${r.phase} ${r.phase === 'riding' ? `${r.routeMeters} m par ${r.tip.parTime.toFixed(0)} s t ${r.tip.elapsed.toFixed(0)} s` : `hail ${r.hailingCount}`}  $${r.wallet.money}
+` +
       `${car.drifting ? 'DRIFT ' + car.driftTime.toFixed(1) + 's' : car.reversing ? 'REV' : ''}`;
     frames = 0;
     acc = 0;

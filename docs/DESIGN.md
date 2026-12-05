@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v0.4 · 2026-12-05 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick from real-phone feedback). Decisions: §15; changes: Changelog.
+> v0.5 · 2026-12-05 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -82,11 +82,11 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
 | Get in (R1) | Stand within ~2 m of the cab door | A ring around the door fills in ~0.7 s, then you hop in automatically. Walking away drains the ring fast. No button. |
 | Driving | Drag | The car turns toward the drag direction (screen-relative; the camera never rotates) and accelerates by drag distance. "Point where you want to go." |
 | Sharp turn at speed | Drag far to the side or back | Automatic drift: tire marks, smoke, a small boost when it ends. Easy to trigger, rewarding to chain. This is the "fun to master" layer. |
-| Handbrake (skill) | Hold the **Brake** button (bottom right, ≥ 72 px, shown only while driving) | **While turning:** rear grip drops, so drifts start at lower speed, run tighter and last longer, and a longer handbrake drift earns a bigger boost. **Going straight:** a hard stop in ~0.3 s. Optional: casual players never need it, because letting go already brakes. |
-| Stop | Let go | A strong arcade brake: ~0.6 s from cruising speed to standstill. Stopping is how you pick up and drop off. |
+| Handbrake (skill) | Hold the **Brake** button (bottom right, ≥ 72 px, shown only while driving) | **While turning:** rear grip drops, so drifts start at lower speed, run tighter and last longer, and a longer handbrake drift earns a bigger boost. **Going straight:** a hard stop in ~0.45 s from top speed (~5 m). Optional: casual players never need it, because letting go already brakes. |
+| Stop | Let go | A strong arcade brake: ~0.85 s and ~10 m from top speed (23 m/s) to standstill. Stopping is how you pick up and drop off. |
 | Reverse | Drag opposite the car's facing while slow or blocked | Reverses, so three-point turns are never needed. |
 | Exit (R1) | **Exit** button, shown only when stopped. It sits above the Brake button and appears 0.3 s after the cab stops, so a brake tap can't turn into an accidental exit. | The driver steps out next to the door. Allowed with a passenger aboard: they wait, and the tip drains. |
-| Pick up (R2) | Stop within ~6 m of a waving passenger | The passenger walks over and gets in (~0.8 s). Driving off cancels boarding cleanly. |
+| Pick up (R2) | Stop within ~8 m of a waving passenger (a ground ring shows the radius and lights up when you're inside) | The passenger walks over and gets in (0.5–1.2 s, by distance). Driving off or getting out cancels boarding cleanly; they walk back and keep waving. 8 m, not 6, because a release from top speed rolls ~10 m: this leaves a ~0.6 s release window at top speed. |
 | Drop off (R2) | Stop inside the glowing zone | Cash and tip pay out. |
 | Shop | Stop on the garage pad | The shop panel opens; driving off closes it. |
 
@@ -112,7 +112,7 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
   - 20 → 28 m while driving, widening with speed
 
   This way every phone aspect ratio sees the same width, and taller phones see more road ahead. (Framing by FOV alone would be far too narrow in portrait.)
-- **Look-ahead:** the focus point leads the car by ~0.35 s of its velocity, capped at 7 m, so you see where you're going.
+- **Look-ahead:** the focus point leads the car by ~0.35 s of its velocity, capped at 8 m (= 0.35 s at the 23 m/s top speed, so the cap only bites during boosts), so you see where you're going.
 - **Smoothing:**
   - A critically-damped spring, ~0.25 s.
   - Switching between walking and driving blends over ~0.4 s.
@@ -125,7 +125,7 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
 In order of impact:
 
 1. **Responsive handling:**
-   - Reaches ~70% of top speed in ~1 s.
+   - Top speed 23 m/s. Reaches ~54% of it (~12 m/s) in 1 s and ~70% in ~1.6 s: never slower off the line than the first tuning, with a longer pull to the top (user's phone tuning, 2026-12-05).
    - Turns fast but eased.
    - Straightens gently on its own.
    - Never twitchy at low speed.
@@ -150,7 +150,9 @@ In order of impact:
 
 ## 7. Economy: fares, tips, upgrades
 
-**Fare:** a base amount plus distance along the route, roughly $10–25 per ride at this town's scale.
+**Fare:** a base amount plus distance along the route, roughly $10–25 per ride at this town's scale. Built: $6 + $0.05 per metre of road route; free-roam rides are 120–320 m, so $12–22 (values in `src/config/rides.ts`).
+
+**Par time** (used by draining tips) = route length ÷ 10 m/s + 4 s. The tip rule is data (`TIP_RULES`): objectives swap it by id.
 
 **Tip:** a live meter in the HUD during the ride. Each passenger type rewards a different driving style:
 
@@ -191,6 +193,8 @@ In order of impact:
 | 9–16 s | "Drag to drive." A short gentle curve (~7 s) with a trail of coins invites the first turns. | Drives | Steering, speed |
 | 16–21 s | A passenger waves at the corner ahead (hail icon). Hint: "Let go to stop". | Releases near them | R2 stop to accept |
 | 21–36 s | The route line appears. Drive ~1.5 blocks to the bakery and stop in the glowing zone. | Follows the line | R2 route guidance, drop-off |
+
+> **Retune when the intro is built (2026-12-05):** at the 23 m/s top speed, 1.5 blocks (~45 m) takes ~5 s, not ~15 s. The intro ride needs ~3–4 blocks, or the beat shrinks; measure with the timing logger.
 | 36–41 s | Coin burst: "+$15 fare, +$5 tip". The money counter appears. | Sees the reward | Cash and tips exist |
 | 41–44 s | A card reads "Earn fares. Earn tips. Upgrade your cab." It **auto-advances after 3 s** (a tap skips); O1 starts. | Taps, or waits | Sets the goal |
 
@@ -264,6 +268,7 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 - **Why:** the player sees the cost of rough driving on the car itself, not only on a HUD meter.
 - **Cost:** one small mesh, no physics. It's visible during O6 only.
 
+- **Speed vs. town size (2026-12-05, unmeasured):** at the 23 m/s top speed a straight crossing of the 250 m town takes ~11 s, and free-roam rides (120–320 m) will likely run ~15–35 s. The long ride objectives (O4 60 s, O10 75 s, floors 45 s and 60 s) may come out short. Fix with route length per objective (data) before growing the map; the timing logger decides.
 - **Total target:** intro 0:45 + objectives 9:45 = **~10:30**.
   - First-time players run slower, so ~12–13 min is expected, inside the brief's 10–15 min.
   - **Worst case:** every objective reaching the 90 s buzzer makes 15:45. The ~75 s assists are there so that doesn't happen; the logger (§11) will show it if it does.
@@ -292,7 +297,9 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - The cab always has a "back to cab" arrow (an edge arrow when off screen).
   - A **Call cab** button appears after ~10 s away from the cab. It teleports the cab (short fade) to the nearest road tile next to the player; getting in still uses the ring. Used in O2 and everywhere else on foot.
 - **Passengers:**
-  - An unreachable passenger respawns.
+  - Passengers spawn only on sidewalks whose road connects to the cab's (a Vitest check also asserts the whole road network is connected).
+  - A passenger hailing for 90 s while more than 50 m from the cab is replaced elsewhere.
+  - Free roam keeps up to 3 hailing at once.
   - Boarding and drop-off cancel cleanly if you drive off mid-animation.
 - **Objectives:**
   - No hard fails: timers only change tips.
@@ -438,6 +445,12 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v0.5 · 2026-12-05**
+  - §6 (and §4 Stop/Handbrake rows): the user's phone tuning, maxSpeed 16 → 23 m/s and accelTau 0.83 → 1.3 s. Changed numbers: 1 s → ~54% of top (~12 m/s, was ~70% of 16 = 11.2); ~70% at ~1.6 s; release stop ~0.85 s / ~10 m (was ~0.6 s / ~5 m); handbrake stop ~0.45 s (was ~0.3 s). Tests updated to these numbers, not loosened silently.
+  - §5: look-ahead cap 7 → 8 m (keeps 0.35 s at top speed).
+  - §4: pickup radius ~6 → ~8 m because of the longer stop; ground ring shows it.
+  - §7: fare/par formulas as built. §8: intro ride distance flagged for retuning. §9: town size vs. speed flagged (unmeasured). §10: passenger spawn/timeout rules as built.
 
 - **v0.4 · 2026-12-05**
   - §4: the joystick is now fixed-anchor (it no longer follows past the radius), tracked by pointer id, with an edge margin and 8 px button hit margins. Radius 60 → 70 px. Reason: real-phone feedback (the thumb wandered out of reach of Brake).

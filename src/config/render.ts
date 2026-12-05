@@ -54,4 +54,13 @@ export const palette = {
   ring: 0xffe066,
   tireMark: 0x2a2b33,
   smoke: 0xf4f4f4,
+  /** Passenger outfits (placeholder capsules); picked per passenger. */
+  passengers: [0xe86a92, 0x3fb59a, 0x9b6ad6, 0xf08a3c, 0x4aa3df],
+  passengerHead: 0xf2c9a8,
+  hailBubble: 0xffffff,
+  hailText: 0xe0533d,
+  pickupRing: 0xffffff,
+  pickupRingActive: 0xffe066,
+  route: 0x39d7ff,
+  dropZone: 0x5be37d,
 };
