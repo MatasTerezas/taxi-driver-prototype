@@ -1,0 +1,244 @@
+import type { CarTuning } from '../config/car';
+import { PAINTS, UPGRADE_IDS, UPGRADES, type ShopTuning, type UpgradeId } from '../config/shop';
+import type { Garage } from '../game/garage';
+import { describeUpgrade } from '../game/upgradeEffects';
+
+/** 'engine' | 'tires' | 'paint:<id>' */
+export type ShopItem = string;
+
+export type MenuKey = 'next' | 'prev' | 'confirm' | number;
+
+interface Row {
+  item: ShopItem;
+  el: HTMLElement;
+  buy: HTMLButtonElement;
+  newTag: HTMLElement;
+  level?: HTMLElement;
+  headline?: HTMLElement;
+  detail?: HTMLElement;
+}
+
+/**
+ * Garage shop panel (DESIGN §4 Shop, §7). Not modal: it covers the top half only, so the stick still
+ * works below it and driving off closes it. Touches on the panel never reach the stick (it listens on
+ * the canvas only). Rebuilt text only on open, purchase or a money change, never per frame.
+ */
+export class ShopPanel {
+  private readonly root: HTMLElement;
+  private readonly money: HTMLElement;
+  private readonly keysHint: HTMLElement;
+  private readonly rows: Row[] = [];
+  private readonly paintNewTag: HTMLElement;
+  private readonly scratchA: CarTuning;
+  private readonly scratchB: CarTuning;
+  private shown = false;
+  private focus = 0;
+  private shownMoney = -1;
+  private newItem: ShopItem | null = null;
+  private newLeft = 0;
+
+  constructor(
+    container: HTMLElement,
+    private readonly garage: Garage,
+    private readonly baseCar: CarTuning,
+    private readonly t: ShopTuning,
+    private readonly onBuy: (item: ShopItem) => void,
+    private readonly onClose: () => void,
+  ) {
+    this.scratchA = { ...baseCar };
+    this.scratchB = { ...baseCar };
+    this.root = div('shop hidden');
+    this.root.id = 'shop';
+    const head = div('shop-head');
+    const title = div('shop-title');
+    title.textContent = '\u{1F527} Garage';
+    this.money = div('shop-money');
+    const close = button('shop-close', '✕');
+    close.setAttribute('aria-label', 'Close shop');
+    close.addEventListener('click', () => this.onClose());
+    head.append(title, this.money, close);
+    this.root.append(head);
+
+    for (const id of UPGRADE_IDS) this.rows.push(this.upgradeRow(id));
+
+    const paintRow = div('shop-row paint');
+    const icon = div('shop-icon');
+    icon.textContent = '\u{1F3A8}';
+    const info = div('shop-info');
+    const name = div('shop-name');
+    name.textContent = 'Paint ';
+    this.paintNewTag = span('new-tag hidden', 'NEW!');
+    name.append(this.paintNewTag);
+    const swatches = div('swatches');
+    for (const p of PAINTS) {
+      const sw = button('swatch', '');
+      sw.style.setProperty('--swatch', `#${p.color.toString(16).padStart(6, '0')}`);
+      sw.setAttribute('aria-label', p.name);
+      const item = `paint:${p.id}`;
+      sw.addEventListener('click', () => this.onBuy(item));
+      this.rows.push({ item, el: sw, buy: sw, newTag: this.paintNewTag });
+      swatches.append(sw);
+    }
+    info.append(name, swatches);
+    paintRow.append(icon, info);
+    this.root.append(paintRow);
+
+    this.keysHint = div('shop-keys hidden');
+    this.keysHint.textContent = 'Tab select · Enter buy · Esc close';
+    this.root.append(this.keysHint);
+
+    // Belt and braces: nothing on the panel may start the stick or scroll the page.
+    this.root.addEventListener('pointerdown', (e) => e.stopPropagation());
+    container.appendChild(this.root);
+  }
+
+  get isOpen(): boolean {
+    return this.shown;
+  }
+
+  setOpen(open: boolean, money: number, keyboard: boolean): void {
+    if (open === this.shown) return;
+    this.shown = open;
+    this.root.classList.toggle('hidden', !open);
+    if (!open) {
+      this.newItem = null;
+      return;
+    }
+    this.keysHint.classList.toggle('hidden', !keyboard);
+    // Start the keyboard focus on the cheapest next upgrade.
+    let best = 0;
+    let bestPrice = Infinity;
+    for (let i = 0; i < UPGRADE_IDS.length; i++) {
+      const p = this.garage.nextPrice(UPGRADE_IDS[i] as UpgradeId);
+      if (p >= 0 && p < bestPrice) {
+        bestPrice = p;
+        best = i;
+      }
+    }
+    this.focus = best;
+    this.refresh(money);
+  }
+
+  /** A purchase landed: tag the changed stat. */
+  markNew(item: ShopItem): void {
+    this.newItem = item;
+    this.newLeft = this.t.newTagTime;
+  }
+
+  /** Per frame while open: only touches the DOM when money or the tag changes. */
+  update(frameDt: number, money: number): void {
+    if (!this.shown) return;
+    if (this.newItem && (this.newLeft -= frameDt) <= 0) {
+      this.newItem = null;
+      this.refresh(money);
+    } else if (money !== this.shownMoney) {
+      this.refresh(money);
+    }
+  }
+
+  key(k: MenuKey): void {
+    const n = this.rows.length;
+    if (k === 'next') this.focus = (this.focus + 1) % n;
+    else if (k === 'prev') this.focus = (this.focus + n - 1) % n;
+    else if (k === 'confirm') {
+      const row = this.rows[this.focus];
+      if (row) this.onBuy(row.item);
+      return;
+    } else if (k >= 1 && k <= n) this.focus = k - 1;
+    this.keysHint.classList.remove('hidden');
+    this.paintFocus();
+  }
+
+  /** Brief red shake on a row the player can't afford. */
+  deny(item: ShopItem): void {
+    const row = this.rows.find((r) => r.item === item);
+    if (!row) return;
+    const target = row.el.classList.contains('swatch') ? row.el : row.buy;
+    target.classList.remove('deny');
+    void target.offsetWidth;
+    target.classList.add('deny');
+  }
+
+  refresh(money: number): void {
+    this.shownMoney = money;
+    this.money.textContent = `$${money}`;
+    const levels = this.garage.state.levels;
+    for (const row of this.rows) {
+      const isNew = this.newItem === row.item;
+      if (row.item.startsWith('paint:')) {
+        const id = row.item.slice(6);
+        const p = PAINTS.find((x) => x.id === id);
+        const offer = this.garage.paintOffer(id, money);
+        row.el.className = `swatch ${offer}`;
+        row.el.textContent = offer === 'equipped' ? '✓' : offer === 'owned' ? '' : p ? `$${this.garage.paintPrice(p)}` : '';
+        continue;
+      }
+      const id = row.item as UpgradeId;
+      const lv = levels[id];
+      const offer = this.garage.upgradeOffer(id, money);
+      const text = describeUpgrade(id, this.baseCar, levels, this.scratchA, this.scratchB);
+      if (row.level) row.level.textContent = offer === 'max' ? `Lv${lv} · MAX` : `Lv${lv} → Lv${lv + 1}`;
+      if (row.headline) row.headline.textContent = text.headline;
+      if (row.detail) row.detail.textContent = text.detail;
+      row.newTag.classList.toggle('hidden', !isNew);
+      row.buy.className = `shop-buy ${offer}`;
+      const price = this.garage.nextPrice(id);
+      row.buy.textContent = offer === 'max' ? 'MAX' : offer === 'free' ? 'FREE' : `$${price}`;
+      row.buy.disabled = offer === 'max';
+    }
+    this.paintNewTag.classList.toggle('hidden', !(this.newItem?.startsWith('paint:') ?? false));
+    this.paintFocus();
+  }
+
+  private paintFocus(): void {
+    for (let i = 0; i < this.rows.length; i++) {
+      const row = this.rows[i];
+      if (!row) continue;
+      row.el.classList.toggle('kb-focus', i === this.focus && !this.keysHint.classList.contains('hidden'));
+    }
+  }
+
+  private upgradeRow(id: UpgradeId): Row {
+    const data = UPGRADES[id];
+    const el = div('shop-row');
+    const icon = div('shop-icon');
+    icon.textContent = data.icon;
+    const info = div('shop-info');
+    const name = div('shop-name');
+    name.textContent = `${data.name} `;
+    const level = span('shop-level', '');
+    const newTag = span('new-tag hidden', 'NEW!');
+    name.append(level, newTag);
+    const headline = div('shop-headline');
+    const detail = div('shop-detail');
+    info.append(name, headline, detail);
+    const buy = button('shop-buy', '');
+    buy.addEventListener('click', () => this.onBuy(id));
+    el.append(icon, info, buy);
+    this.root.append(el);
+    return { item: id, el, buy, newTag, level, headline, detail };
+  }
+}
+
+function div(cls: string): HTMLDivElement {
+  const d = document.createElement('div');
+  d.className = cls;
+  return d;
+}
+
+function span(cls: string, text: string): HTMLSpanElement {
+  const s = document.createElement('span');
+  s.className = cls;
+  s.textContent = text;
+  return s;
+}
+
+function button(cls: string, text: string): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.className = cls;
+  b.type = 'button';
+  // Never focusable: Enter/Space are game keys, and a focused button would also "click" on them.
+  b.tabIndex = -1;
+  b.textContent = text;
+  return b;
+}

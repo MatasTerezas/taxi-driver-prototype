@@ -18,6 +18,16 @@ export interface InputState {
   exit: boolean;
 }
 
+/** Menu key edges since the last call (shop). */
+export interface MenuKeys {
+  confirm: boolean;
+  cancel: boolean;
+  /** +1 / −1 / 0 */
+  cycle: number;
+  /** 1–9, or 0 for none. */
+  digit: number;
+}
+
 export interface InputElements {
   surface: HTMLElement;
   stickBase: HTMLElement;
@@ -108,6 +118,18 @@ export class Input {
     const p = this.keyboard.pausePressed;
     this.keyboard.pausePressed = false;
     return p;
+  }
+
+  /** Menu key edges, polled per frame like pause. Clears them. */
+  consumeMenu(out: MenuKeys): MenuKeys {
+    const kb = this.keyboard;
+    out.confirm = kb.confirmPressed;
+    out.cancel = kb.cancelPressed;
+    out.cycle = kb.cycle;
+    out.digit = kb.digit;
+    kb.confirmPressed = kb.cancelPressed = false;
+    kb.cycle = kb.digit = 0;
+    return out;
   }
 
   /** Called per frame to move the on-screen stick. */

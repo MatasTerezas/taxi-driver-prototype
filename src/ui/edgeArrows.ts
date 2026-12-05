@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { HudTuning } from '../config/ui';
 
-export type ArrowKind = 'passenger' | 'destination' | 'cab';
+export type ArrowKind = 'passenger' | 'destination' | 'cab' | 'garage';
 
-const ICON: Record<ArrowKind, string> = { passenger: '🙋', destination: '🏁', cab: '🚕' };
+const ICON: Record<ArrowKind, string> = { passenger: '🙋', destination: '🏁', cab: '🚕', garage: '🔧' };
 
 interface Slot {
   el: HTMLElement;
@@ -18,7 +18,7 @@ interface Slot {
 
 /**
  * Edge-of-screen arrows for off-screen targets (DESIGN §5): hailing passengers, the destination,
- * and the cab while on foot. A fixed pool of DOM elements; each frame call begin(), point() per
+ * the cab while on foot, and the garage once an upgrade is affordable (pulses, DESIGN §7). A fixed pool of DOM elements; each frame call begin(), point() per
  * target, end(). Writes to the DOM only when a rounded value changes.
  */
 export class EdgeArrows {

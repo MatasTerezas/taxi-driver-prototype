@@ -5,6 +5,7 @@ import { footTuning } from '../config/foot';
 import { inputTuning } from '../config/input';
 import { juiceTuning } from '../config/juice';
 import { ridesTuning } from '../config/rides';
+import { shopTuning } from '../config/shop';
 import type { Game } from '../game/game';
 import type { Stage } from '../render/stage';
 
@@ -17,6 +18,7 @@ export function tuningSnapshot(): Record<string, unknown> {
     input: inputTuning,
     juice: juiceTuning,
     rides: ridesTuning,
+    shop: shopTuning,
   };
 }
 
@@ -67,6 +69,10 @@ export interface DebugHooks {
   cameraWidth(): number;
   spawnPassenger(): void;
   skipRide(): void;
+  addMoney(amount: number): void;
+  giveCoupon(): void;
+  /** Clears the saved money and upgrades (not the debug sliders). */
+  resetProgress(): void;
 }
 
 /**
@@ -98,12 +104,19 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   addNumbers(gui.addFolder('On foot'), footTuning);
   addNumbers(gui.addFolder('Input'), inputTuning);
   addNumbers(gui.addFolder('Rides'), ridesTuning);
+  addNumbers(gui.addFolder('Shop'), shopTuning);
   gui.folders.forEach((f) => f.close());
   gui.onFinishChange(save);
 
   const actions = {
     spawnPassenger: (): void => hooks.spawnPassenger(),
     skipRide: (): void => hooks.skipRide(),
+    addMoney: (): void => hooks.addMoney(500),
+    giveCoupon: (): void => hooks.giveCoupon(),
+    resetProgress: (): void => {
+      hooks.resetProgress();
+      toast('Progress reset: $0, no upgrades');
+    },
     copyConfig: (): void => copyText(JSON.stringify(tuningSnapshot(), null, 2)),
     resetCab: (): void => hooks.resetCab(),
     resetDefaults: (): void => {
@@ -119,6 +132,9 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   };
   gui.add(actions, 'spawnPassenger').name('Spawn passenger now');
   gui.add(actions, 'skipRide').name('Skip ride');
+  gui.add(actions, 'addMoney').name('Add $500');
+  gui.add(actions, 'giveCoupon').name('Give free-upgrade coupon');
+  gui.add(actions, 'resetProgress').name('Reset progress');
   gui.add(actions, 'copyConfig').name('Copy config JSON');
   gui.add(actions, 'resetCab').name('Reset cab');
   gui.add(actions, 'resetDefaults').name('Reset to defaults');
@@ -126,13 +142,20 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   let frames = 0;
   let acc = 0;
   let worst = 0;
+  let guiHidden = false;
   return (frameDt: number): void => {
+    // The shop panel sits where the tuning bar is: hide the bar while the shop is open.
+    if (hooks.game.shop.open !== guiHidden) {
+      guiHidden = hooks.game.shop.open;
+      gui.domElement.style.display = guiHidden ? 'none' : '';
+    }
     frames++;
     acc += frameDt;
     worst = Math.max(worst, frameDt);
     if (acc < 0.5) return;
     const info = hooks.stage.renderer.info.render;
     const car = hooks.game.car;
+    const lv = hooks.game.garage.state.levels;
     const speed = hooks.game.mode === 'drive' ? car.speed : hooks.game.walker.speed;
     const r = hooks.game.rides;
     stats.textContent =
@@ -141,6 +164,7 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
       `${hooks.game.mode}  ${speed.toFixed(1)} m/s  w ${hooks.cameraWidth().toFixed(1)} m\n` +
       `ride ${r.phase} ${r.phase === 'riding' ? `${r.routeMeters} m par ${r.tip.parTime.toFixed(0)} s t ${r.tip.elapsed.toFixed(0)} s` : `hail ${r.hailingCount}`}  $${r.wallet.money}
 ` +
+      `eng ${lv.engine} tires ${lv.tires} top ${hooks.game.carTuning.maxSpeed.toFixed(1)}${hooks.game.shop.open ? ' SHOP' : ''}  ` +
       `${car.drifting ? 'DRIFT ' + car.driftTime.toFixed(1) + 's' : car.reversing ? 'REV' : ''}`;
     frames = 0;
     acc = 0;

@@ -60,6 +60,30 @@ export class RideHud {
     }
   }
 
+  /** The counter is on screen (after the first fare, or with saved progress). */
+  get moneyShown(): boolean {
+    return this.moneyVisible;
+  }
+
+  /** The value the counter shows right now (it rolls toward the wallet after coins land). */
+  get displayedMoney(): number {
+    return Math.round(this.currentRoll());
+  }
+
+  /**
+   * Syncs the counter outside a payout: a purchase rolls it down at once; loading or resetting
+   * progress sets it directly. `visible` false hides it again (fresh start).
+   */
+  setMoney(total: number, animate: boolean, visible: boolean): void {
+    if (visible !== this.moneyVisible) {
+      this.moneyVisible = visible;
+      this.money.classList.toggle('hidden', !visible);
+    }
+    this.rollFrom = animate ? this.currentRoll() : total;
+    this.rollTo = total;
+    this.rollStart = this.time;
+  }
+
   /** A fare was paid at screen point (x, y), CSS px in the frame. */
   payout(fare: number, tip: number, newTotal: number, x: number, y: number): void {
     if (!this.moneyVisible) {
@@ -178,7 +202,6 @@ export class RideHud {
     const e = 1 - (1 - k) * (1 - k);
     return this.rollFrom + (this.rollTo - this.rollFrom) * e;
   }
-
 }
 
 function el(root: HTMLElement, id: string): HTMLElement {

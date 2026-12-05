@@ -6,15 +6,19 @@ import { carTuning } from './config/car';
 import { footTuning } from './config/foot';
 import { juiceTuning } from './config/juice';
 import { ridesTuning } from './config/rides';
+import { shopTuning, type UpgradeId } from './config/shop';
 import { hudTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
 import { FixedLoop } from './core/loop';
 import { clamp, clamp01, lerp } from './core/math';
 import { Game } from './game/game';
-import { Input } from './input/input';
+import type { UpgradeGoal } from './game/garage';
+import { assignProgress, browserStorage, clearProgress, loadProgress, newProgress, saveProgress } from './game/save';
+import { Input, type MenuKeys } from './input/input';
 import { shadowTexture } from './render/blobShadow';
 import { CameraRig, type CameraTarget } from './render/cameraRig';
 import { CarView } from './render/carView';
+import { GarageView } from './render/garageView';
 import { PassengerView } from './render/passengerView';
 import { RingView } from './render/ringView';
 import { RouteView } from './render/routeView';
@@ -24,8 +28,10 @@ import { TireMarks } from './render/tireMarks';
 import { buildTownView } from './render/townView';
 import { WalkerView } from './render/walkerView';
 import { EdgeArrows } from './ui/edgeArrows';
+import { GoalHint } from './ui/goalHint';
 import { el, Hud } from './ui/hud';
 import { RideHud } from './ui/rideHud';
+import { ShopPanel, type ShopItem } from './ui/shopPanel';
 import { TileCollisionWorld } from './world/collision';
 import { TownGrid } from './world/townGrid';
 
@@ -37,7 +43,10 @@ const rotateOverlay = el('rotate');
 const stage = new Stage(canvas);
 const grid = new TownGrid(TOWN_MAP, TILE_RULES, TILE_SIZE);
 const world = new TileCollisionWorld(grid);
-const game = new Game(grid, world);
+// Money and upgrades persist across reloads (DESIGN §7); a blocked localStorage just means no saving.
+const storage = browserStorage();
+const game = new Game(grid, world, loadProgress(storage));
+const wallet = game.rides.wallet;
 
 const carView = new CarView(carTuning);
 const walkerView = new WalkerView();
@@ -46,8 +55,11 @@ const tireMarks = new TireMarks(juiceTuning);
 const smoke = new Smoke(juiceTuning);
 const passengerView = new PassengerView(ridesTuning.passengerPool, ridesTuning, rideViewTuning, shadowTexture());
 const routeView = new RouteView(game.graph, ridesTuning, rideViewTuning);
+const garageView = new GarageView(grid);
+carView.setPaint(game.garage.paintColor());
 stage.scene.add(
   buildTownView(grid),
+  garageView.root,
   tireMarks.mesh,
   routeView.root,
   carView.root,
@@ -67,8 +79,44 @@ const input = new Input({
 const hud = new Hud(el('btn-brake'), el('btn-exit'));
 const audio = new GameAudio();
 const rig = new CameraRig(stage.camera, cameraTuning);
-const arrows = new EdgeArrows(el('edge-arrows'), ridesTuning.maxHailing + 2, stage.camera, hudTuning);
+// Passengers or the destination, plus the cab and the garage.
+const arrows = new EdgeArrows(el('edge-arrows'), ridesTuning.maxHailing + 3, stage.camera, hudTuning);
 const rideHud = new RideHud(frame, hudTuning);
+rideHud.setMoney(wallet.money, false, wallet.money > 0 || wallet.ridesDone > 0);
+const goalHint = new GoalHint(el('goal'), el('goal-text'), el('goal-fill'));
+const goal: UpgradeGoal = { id: null, level: 0, price: -1, affordable: false };
+const menu: MenuKeys = { confirm: false, cancel: false, cycle: 0, digit: 0 };
+const shopPanel = new ShopPanel(el('hud'), game.garage, carTuning, shopTuning, buy, () => game.shop.dismiss());
+
+function persist(): void {
+  saveProgress(storage, game.progress);
+}
+
+/** Shop purchase moment (DESIGN §7): sound, a pulse on the cab, paint applied at once, a "NEW!" tag. */
+function buy(item: ShopItem): void {
+  if (paused || !game.shop.open) return;
+  const paint = item.startsWith('paint:');
+  const result = paint ? game.choosePaint(item.slice(6)) : game.buyUpgrade(item as UpgradeId);
+  if (result === 'bought' || result === 'equipped') {
+    carView.setPaint(game.garage.paintColor());
+    if (result === 'bought') {
+      audio.purchase();
+      carView.pulse(shopTuning.pulseScale, shopTuning.pulseTime);
+      smoke.burst(game.car.x, game.car.z, 1);
+      if (navigator.vibrate && input.hasHadInput) navigator.vibrate([20, 50, 40]);
+      shopPanel.markNew(item);
+      rideHud.setMoney(wallet.money, true, true);
+    } else {
+      audio.chime();
+      carView.pulse(shopTuning.pulseScale * 0.5, shopTuning.pulseTime);
+    }
+    persist();
+    shopPanel.refresh(wallet.money);
+  } else if (result === 'poor') {
+    audio.deny();
+    shopPanel.deny(item);
+  }
+}
 
 const projected = new THREE.Vector3();
 /** World point → frame CSS px (camera matrices must be current). Writes into `projected` (x, y). */
@@ -90,6 +138,7 @@ function updateArrows(): void {
     for (const p of r.passengers) if (p.state === 'hailing') arrows.point(p.x, p.z, 'passenger', w, h);
   }
   if (game.mode === 'foot') arrows.point(game.car.x, game.car.z, 'cab', w, h);
+  if (goal.affordable && !game.shop.open) arrows.point(garageView.padX, garageView.padZ, 'garage', w, h);
   arrows.end();
 }
 
@@ -104,6 +153,7 @@ function updateCameraTarget(alpha: number): void {
     camTarget.vz = c.vz;
     const s = clamp01(c.speed / carTuning.maxSpeed);
     camTarget.width = lerp(cameraTuning.widthDrivingMin, cameraTuning.widthDrivingMax, s);
+    if (game.shop.open) camTarget.z -= shopTuning.cameraShift;
   } else {
     const w = game.walker;
     camTarget.x = lerp(w.prevX, w.x, alpha);
@@ -171,7 +221,17 @@ const loop = new FixedLoop({
     game.step(input.sample(dt), dt);
   },
   render(alpha, frameDt) {
-    if (input.consumePause()) setPaused(!paused);
+    // Esc closes the shop instead of pausing; Enter / Tab / digits drive the shop (DESIGN §4 keyboard).
+    input.consumeMenu(menu);
+    const pausePressed = input.consumePause();
+    const shopOpen = shopPanel.isOpen && !paused;
+    if (shopOpen && menu.cancel) game.shop.dismiss();
+    else if (pausePressed) setPaused(!paused);
+    if (shopOpen) {
+      if (menu.cycle !== 0) shopPanel.key(menu.cycle > 0 ? 'next' : 'prev');
+      if (menu.digit > 0) shopPanel.key(menu.digit);
+      if (menu.confirm) shopPanel.key('confirm');
+    }
 
     const ev = game.events;
     if (ev.bumpSpeed > 0) {
@@ -222,20 +282,28 @@ const loop = new FixedLoop({
       const m = hudTuning.payoutInset;
       const px = clamp(at.x, m, stage.width - m);
       const py = clamp(at.y, m * 2, stage.height - m * 2);
-      rideHud.payout(re.paidFare, re.paidTip, game.rides.wallet.money, px, py);
+      rideHud.payout(re.paidFare, re.paidTip, wallet.money, px, py);
+      persist();
       audio.coin(re.paidTip > 0);
       smoke.burst(re.payX, re.payZ, 0.5);
       if (navigator.vibrate && input.hasHadInput) navigator.vibrate([15, 40, 25]);
     }
     game.rides.consumeEvents();
     rideHud.update(frameDt, game.rides);
+    // Goals follow the counter as shown, so "ready!" lands with the coins, not before them.
+    game.garage.nextGoal(rideHud.displayedMoney, goal);
+    garageView.update(frameDt, goal.affordable, stage.camera.quaternion, camTarget.x, camTarget.z);
+    shopPanel.setOpen(game.shop.open, wallet.money, input.keyboardUsedLast);
+    shopPanel.update(frameDt, wallet.money);
+    goalHint.update(rideHud.moneyShown && !game.shop.open, goal, rideHud.displayedMoney);
     updateArrows();
 
     hud.update(driving, car.canExit);
     input.updateView();
     audio.updateDriving(
       driving && !paused,
-      clamp01(Math.abs(car.forwardSpeed) / carTuning.maxSpeed),
+      // Past 1 with Engine upgrades: the engine keeps revving higher, an audible upgrade.
+      clamp(Math.abs(car.forwardSpeed) / carTuning.maxSpeed, 0, 1.4),
       input.state.magnitude,
       clamp01((Math.abs(car.lateralSpeed) - carTuning.slipForEffects * 0.5) / 6),
     );
@@ -258,6 +326,23 @@ if (new URLSearchParams(location.search).has('debug')) {
       cameraWidth: () => rig.width,
       spawnPassenger: () => game.rides.spawnNow(game.car),
       skipRide: () => game.rides.skipRide(game.car),
+      addMoney: (amount: number) => {
+        wallet.money += amount;
+        rideHud.setMoney(wallet.money, true, true);
+        persist();
+      },
+      giveCoupon: () => {
+        game.garage.grantCoupon();
+        persist();
+        shopPanel.refresh(wallet.money);
+      },
+      resetProgress: () => {
+        clearProgress(storage);
+        assignProgress(game.progress, newProgress());
+        carView.setPaint(game.garage.paintColor());
+        rideHud.setMoney(0, false, false);
+        shopPanel.refresh(wallet.money);
+      },
     });
   });
 }

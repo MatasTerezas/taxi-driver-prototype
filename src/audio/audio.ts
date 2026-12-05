@@ -112,6 +112,20 @@ export class GameAudio {
     this.blip(880, 0.09, 0.18, 0.1);
   }
 
+  /** Purchase fanfare: a quick rising arpeggio, then the coin. */
+  purchase(): void {
+    this.blip(784, 0, 0.12, 0.13);
+    this.blip(988, 0.07, 0.12, 0.13);
+    this.blip(1175, 0.14, 0.12, 0.13);
+    this.blip(1568, 0.21, 0.32, 0.15);
+    this.noiseBurst(0.12, 'highpass', 4000, 0.05);
+  }
+
+  /** Can't afford it: one soft low "bonk". */
+  deny(): void {
+    this.blip(196, 0, 0.14, 0.12);
+  }
+
   private blip(freq: number, delay: number, duration: number, volume: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;

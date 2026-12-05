@@ -30,9 +30,14 @@ interface Spring {
 
 const SPRING_MAX_DT = 1 / 120;
 
+/** Name of the cab's one repaintable material (DESIGN §13): the Blender cab must use the same name. */
+export const PAINT_MATERIAL_NAME = 'Paint';
+
 /**
- * Placeholder yellow cab (greybox) with visual-only body motion (DESIGN §6.2): it leans in
+ * Placeholder cab (greybox) with visual-only body motion (DESIGN §6.2): it leans in
  * turns, squats on throttle and dives on braking. The simulation never sees these springs.
+ * Body panels use one material slot named "Paint" whose colour the shop sets (DESIGN §7, §13);
+ * everything else keeps the shared vertex-colour material.
  */
 export class CarView {
   readonly root = new THREE.Group();
@@ -42,14 +47,20 @@ export class CarView {
   private readonly brakeMat: THREE.MeshBasicMaterial;
   private readonly roll: Spring = { value: 0, velocity: 0 };
   private readonly pitch: Spring = { value: 0, velocity: 0 };
+  private readonly paint: THREE.MeshLambertMaterial;
   private wheelSpin = 0;
   private brakeOn = false;
+  private pulseLeft = 0;
+  private pulseTime = 1;
+  private pulseScale = 0;
 
   constructor(private readonly t: CarTuning) {
+    // Paint slot: white vertex colour, so the material colour alone sets the shade.
+    const paintGeo = mergeGeometries([part(2.0, 0.7, 3.8, 0, 0.65, 0, 0xffffff), part(1.76, 0.1, 2.08, 0, 1.66, -0.25, 0xffffff)]);
+    this.paint = new THREE.MeshLambertMaterial({ name: PAINT_MATERIAL_NAME, color: palette.cabBody });
+    this.body.add(new THREE.Mesh(paintGeo, this.paint));
     const bodyGeo = mergeGeometries([
-      part(2.0, 0.7, 3.8, 0, 0.65, 0, palette.cabBody),
       part(1.7, 0.62, 2.0, 0, 1.31, -0.25, palette.cabCabin),
-      part(1.76, 0.1, 2.08, 0, 1.66, -0.25, palette.cabBody),
       part(0.8, 0.32, 0.36, 0, 1.87, -0.25, palette.cabSign),
       part(2.04, 0.18, 0.2, 0, 0.42, 1.9, palette.cabTrim),
       part(2.04, 0.18, 0.2, 0, 0.42, -1.9, palette.cabTrim),
@@ -85,6 +96,18 @@ export class CarView {
     this.root.add(makeBlobShadow(2.8, 4.8, 0.45));
   }
 
+  /** Repaints the cab instantly (shop). */
+  setPaint(color: number): void {
+    this.paint.color.setHex(color);
+  }
+
+  /** A short "boing" swell on purchase. */
+  pulse(scale: number, time: number): void {
+    this.pulseScale = scale;
+    this.pulseTime = time;
+    this.pulseLeft = time;
+  }
+
   /** Interpolates the sim state and advances the body springs. */
   update(car: Car, alpha: number, frameDt: number): void {
     const t = this.t;
@@ -102,6 +125,14 @@ export class CarView {
     }
     this.body.rotation.z = this.roll.value;
     this.body.rotation.x = this.pitch.value;
+
+    if (this.pulseLeft > 0) {
+      this.pulseLeft = Math.max(0, this.pulseLeft - frameDt);
+      const k = 1 - this.pulseLeft / this.pulseTime;
+      // Swell, then a damped wobble back to 1.
+      const s = 1 + this.pulseScale * Math.sin(k * Math.PI * 3) * (1 - k);
+      this.body.scale.set(s, 2 - s, s);
+    }
 
     const steer = clamp(car.yawRate * t.wheelSteerPerYawRate * Math.sign(car.forwardSpeed || 1), -t.wheelSteerMax, t.wheelSteerMax);
     this.wheelSpin += (car.forwardSpeed / 0.36) * frameDt;

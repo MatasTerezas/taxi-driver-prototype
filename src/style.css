@@ -318,6 +318,26 @@ body {
   border-left-color: #ffc83a;
 }
 
+/* A glow, not a scale: `scale` would also scale the translate() that positions the arrow. */
+.edge-arrow.garage {
+  background: #e07b54;
+  animation: arrow-glow 0.9s ease-in-out infinite;
+}
+
+@keyframes arrow-glow {
+  0%,
+  100% {
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.25), 0 0 0 0 rgba(255, 190, 120, 0.8);
+  }
+  50% {
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.25), 0 0 0 9px rgba(255, 190, 120, 0);
+  }
+}
+
+.edge-arrow.garage .edge-arrow-pointer::after {
+  border-left-color: #e07b54;
+}
+
 .edge-arrow-icon {
   position: absolute;
   inset: 0;
@@ -375,6 +395,243 @@ body {
 .rotate-icon {
   font-size: 56px;
   margin-bottom: 8px;
+}
+
+/* --- Garage goal hint and shop panel (DESIGN §4 Shop, §7) --- */
+@keyframes hud-pulse {
+  0%,
+  100% {
+    scale: 1;
+  }
+  50% {
+    scale: 1.1;
+  }
+}
+
+/* Top right, the same row as the money counter; clear of the ride pill (centred, lower). */
+#goal {
+  top: calc(env(safe-area-inset-top) + 20px);
+  right: calc(env(safe-area-inset-right) + 10px);
+  height: 32px;
+  padding: 0 12px 4px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#goal.ready {
+  background: rgba(224, 123, 84, 0.92);
+  animation: hud-pulse 0.9s ease-in-out infinite;
+}
+
+.goal-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+#goal-fill {
+  width: 100%;
+  height: 100%;
+  background: #ffd35a;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+#goal.ready .goal-bar {
+  display: none;
+}
+
+/* Not modal: below the ride pill and above the thumb zone, so the stick still works under it and
+   driving off closes it. Scrolls on short phones. */
+.shop {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 112px);
+  left: 10px;
+  right: 10px;
+  max-height: calc(100% - 112px - 220px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 10px 12px 12px;
+  border-radius: 20px;
+  background: rgba(255, 248, 236, 0.97);
+  color: #3a3a4a;
+  box-shadow: 0 8px 0 rgba(0, 0, 0, 0.15), 0 10px 30px rgba(0, 0, 0, 0.2);
+  pointer-events: auto;
+  animation: pop-in 0.18s ease-out;
+}
+
+.shop-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.shop-title {
+  flex: 1;
+  font-size: 22px;
+  font-weight: 900;
+}
+
+.shop-money {
+  font-size: 18px;
+  font-weight: 800;
+  color: #b7820f;
+}
+
+.shop-close {
+  width: 48px;
+  height: 48px;
+  border: none;
+  border-radius: 50%;
+  font-size: 20px;
+  font-weight: 800;
+  color: #fff;
+  background: #7a8bb0;
+}
+
+.shop-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  border-top: 2px solid rgba(58, 58, 74, 0.08);
+  border-radius: 12px;
+}
+
+.shop-row.kb-focus,
+.swatch.kb-focus {
+  outline: 3px solid #39a0ff;
+  outline-offset: 2px;
+}
+
+.shop-icon {
+  font-size: 28px;
+  width: 36px;
+  text-align: center;
+}
+
+.shop-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.shop-name {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.shop-level {
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0.6;
+}
+
+.new-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #fff;
+  background: #ff5a6e;
+  animation: hud-pulse 0.7s ease-in-out infinite;
+}
+
+.shop-headline {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.shop-detail {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.shop-buy {
+  min-width: 84px;
+  min-height: 56px;
+  border: none;
+  border-radius: 14px;
+  font-size: 18px;
+  font-weight: 900;
+  color: #fff;
+  background: #f2b632;
+  box-shadow: 0 4px 0 #c98f12;
+}
+
+.shop-buy.free {
+  background: #3fbf6f;
+  box-shadow: 0 4px 0 #2a8f50;
+}
+
+.shop-buy.poor {
+  background: #b9b3a8;
+  box-shadow: 0 4px 0 #948d82;
+}
+
+.shop-buy.max {
+  background: transparent;
+  box-shadow: none;
+  color: #3fbf6f;
+}
+
+.swatches {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.swatch {
+  width: 48px;
+  height: 48px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  background: var(--swatch);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.2);
+}
+
+.swatch.equipped {
+  border-color: #3a3a4a;
+  font-size: 20px;
+}
+
+.swatch.poor {
+  opacity: 0.55;
+}
+
+.deny {
+  animation: deny 0.3s ease-in-out;
+}
+
+@keyframes deny {
+  20%,
+  60% {
+    translate: -5px 0;
+  }
+  40%,
+  80% {
+    translate: 5px 0;
+  }
+}
+
+.shop-keys {
+  margin-top: 8px;
+  font-size: 12px;
+  text-align: center;
+  opacity: 0.6;
 }
 
 /* ?debug overlay */
