@@ -328,7 +328,7 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - Money and upgrades save to `localStorage` on every payout and purchase (built). Objective progress will save after each objective; a reload resumes at the start of the current objective.
   - Resize and orientation changes are handled.
 - **Failures:**
-  - If an asset fails to load, a **Retry** button appears instead of a blank screen.
+  - If an asset fails to load, a **Retry** button appears instead of a blank screen. The cab never needs it: its greybox stand-in drives until the model arrives and stays if it fails (built).
   - If audio fails, the game runs silently.
 
 ## 11. Measuring lengths (the brief says "measured")
@@ -400,10 +400,12 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - **One lighting setup:** the same sun direction, hemisphere colors and fog in Blender's preview and in the game, so assets are judged under the light they ship with.
   - **Common rules:** 1 unit = 1 m, Y-up `.glb`, origin at the base center, consistent roundness/bevels and saturation. Hero assets lead the style, and kit pieces get recolored to match.
 - **Paint slot (built for the shop):** the cab has exactly **one repaintable material, named `Paint`** (body panels and roof). The game sets that material's base colour from `PAINTS` (`src/config/shop.ts`); everything else on the cab uses the shared palette material. The Blender cab must keep this rule: one material slot named `Paint` with a white/neutral base colour (no colour baked into its texture), so the tint is the colour. Then the Blender cab drops in with no shop rework. In code: `CarView.setPaint()` and `PAINT_MATERIAL_NAME` in `src/render/carView.ts`.
+- **Style guide:** `docs/ART.md` (palette hex, light, shape language, scale/axes, triangle budgets, naming, CC0 kit candidates). The cab is built: `art/cab.blend` → `public/assets/cab.glb` (2,856 triangles, 26 KB, loaded lazily; the greybox cab drives until it arrives and stays if loading fails).
+- **Shared palette as vertex colours (2026-12-05, refines "one palette texture"):** models carry a `Color` attribute and use one material `Palette`; no textures. Kit models with a colormap texture get it baked to vertex colours on import. Same draw-call result, no texture memory, and it matches the greybox code.
 - **Pipeline:**
   1. Hero assets are modeled in Blender via Blender MCP. Kit assets are imported into Blender and re-pointed to the palette. Both end up on one shared palette material.
   2. Export `.glb` with transforms applied, Y-up, 1 unit = 1 m.
-  3. Run `gltf-transform` (meshopt, quantize, dedup, prune).
+  3. Run `gltf-transform` (meshopt, quantize, dedup, prune; no join/flatten/palette, so node names survive): `npm run assets:cab`.
   4. Put the result in `public/assets/`.
 
 ## 14. Scope: built first, cut first
@@ -470,6 +472,7 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - §6: new Lv0 base (user): maxSpeed 23 → 12 m/s, accelTau 1.3 → 2.0 s. Drift thresholds and drift boost became fractions of the effective top speed; squat doubled. §4: stop and pickup numbers per level. §5: camera width by absolute speed (full at 26 m/s), look-ahead cap 8 → 9.5 m.
   - §9: note that objective ride durations must hold at any upgrade level (to solve in the objectives phase).
   - User decision: Engine upgrades keep strengthening the brakes.
+  - §13: `docs/ART.md` style guide; shared palette as vertex colours (no textures); the Blender hero cab built and loaded (lazy, with placeholder fallback); `assets:cab` pipeline script. §10: cab load fallback.
 
 - **v0.6 · 2026-12-05**
   - §7: upgrades as built: Engine/Tires Lv1–2 as multipliers on the user's tuning (values and why they're felt), prices from fares ($60 / $120, paint $20), coupon hook, goal hint, purchase moment, save. Roof signs cut (*could*). Pacing check updated.

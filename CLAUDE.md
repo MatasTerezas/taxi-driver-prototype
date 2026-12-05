@@ -21,7 +21,7 @@ so prefer the simplest thing that plays well.
 - Write only inside this folder. Anything outside it (e.g. old projects) is read-only.
 - Respect approval gates: when the user says "stop and wait", finish the current step, report, and stop. Do not start the next phase on your own.
 - `Claude Code outputs/` belongs to the user (their saved answers). It is gitignored. Never read, edit, move or delete anything in it.
-- `docs/DESIGN.md` is approved in full (v0.6, 2026-12-05). Objectives stay data-driven (timings, assists and buzzers in data files).
+- `docs/DESIGN.md` is approved in full (v0.7, 2026-12-05). Objectives stay data-driven (timings, assists and buzzers in data files).
 - No commits or pushes unless asked. Never commit secrets: API keys (e.g. Blender MCP integrations) live in env vars or Blender preferences, never in the repo.
 - New dependency → one line saying why, in the prompt log or the handoff.
 
@@ -112,6 +112,8 @@ taxi-driver-prototype/
 ├── *.pdf                                   # the brief (source of truth) — gitignored
 ├── Claude Code outputs/                    # the user's own files — gitignored, never touch
 ├── index.html, package.json, tsconfig.json, vite.config.ts, .gitattributes
+├── art/                                    # Blender sources (*.blend, committed); raw exports *.raw.glb gitignored
+├── public/assets/                          # optimized .glb (npm run assets:cab: gltf-transform meshopt)
 ├── src/
 │   ├── main.ts                             # wiring only: stage, game, views, input, HUD, loop, ?debug
 │   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map), rides (+ tip rules), shop (upgrades, paints, prices), ui
@@ -119,12 +121,13 @@ taxi-driver-prototype/
 │   ├── input/                              # joystick, keyboard, buttons → one InputState (pure logic in stickMath.ts, stickTracker.ts)
 │   ├── world/                              # town grid from data, circle-vs-tile collision, road graph (BFS routes, curb spots)
 │   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), tips/fare, garage (upgrades, purchase rules), shop gate, save, Game (modes)
-│   ├── render/                             # three.js views: stage/lighting, town, cab, walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker
+│   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker
 │   ├── audio/                              # Web Audio wrapper (synth engine, squeal, SFX)
 │   ├── ui/                                 # DOM HUD: Brake/Exit, money + ride pill + coins, edge arrows, shop panel, goal hint
 │   └── debug/                              # ?debug overlay + lil-gui (lazy chunk)
 ├── docs/
 │   ├── DESIGN.md                           # design + performance budget
+│   ├── ART.md                              # style guide: palette, light, shapes, budgets, naming, CC0 kit candidates
 │   └── ai-workflow/prompt-log.md           # prompt log — gitignored, local only
 └── handoffs/                               # dated session handoffs — gitignored, local only
 ```
@@ -134,12 +137,14 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Item | Status |
 |---|---|
 | Brief summary, CLAUDE.md, handoffs/, prompt log | DONE |
-| docs/DESIGN.md | APPROVED v0.6 (including objectives §9) |
+| docs/DESIGN.md | APPROVED v0.7 (including objectives §9) |
 | Git repo | DONE: local repo on `main`, no remote |
 | Blender 5.3 + MCP for Blender add-on | Add-on installed and answering on port 9876 |
 | Claude Code ↔ Blender MCP | CONNECTED 2026-12-03: `get_scene_info` via MCP returns the default scene |
 | Phase 1: foundation + driving (greybox) | DONE 2026-12-04. Phone feedback 2026-12-05: feel good; fixed-anchor joystick; maxSpeed 23 / accelTau 1.3 |
 | Phase 2: ride system R2 (greybox) | DONE 2026-12-05: free roam, pickup, route, drop-off, fare + regular tip, money HUD. Phone check DONE (all passed) |
-| Phase 3: shop and upgrades | DONE 2026-12-05: garage shop, Engine/Tires Lv1–2, paint, prices from fares, coupon hook, goal hint, save (phone check pending) |
+| Phase 3: shop and upgrades | DONE 2026-12-05: garage shop, paint, prices from fares, coupon hook, goal hint, save. Phone check DONE (9/9) |
+| Phase 4A: progression rework | DONE 2026-12-05: base 12 m/s / accelTau 2.0; Engine, Turbo, Tires Lv0–5; escalating prices; save v2; garage sign + arrow (phone check pending) |
+| Phase 4B: art direction + hero cab | DONE 2026-12-05: docs/ART.md, Blender cab (2.9k tris, 26 KB GLB) in game with fallback (user's phone look check pending) |
 | Tip types 2–4, intro, objectives | NOT STARTED |
-| Assets (Blender MCP, CC0 kits) | NOT STARTED |
+| Other assets (driver, passengers, landmarks, CC0 kits) | NOT STARTED (kit candidates in docs/ART.md) |
