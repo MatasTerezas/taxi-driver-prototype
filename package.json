@@ -9,13 +9,15 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "assets:cab": "gltf-transform optimize art/cab.raw.glb public/assets/cab.glb --compress meshopt --join false --flatten false --instance false --palette false --simplify false --texture-compress false"
   },
   "dependencies": {
     "lil-gui": "^0.21.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@gltf-transform/cli": "^4.5.1",
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
