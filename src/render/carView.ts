@@ -5,6 +5,7 @@ import { palette } from '../config/render';
 import { clamp, lerp, lerpAngle } from '../core/math';
 import type { Car } from '../game/car';
 import { makeBlobShadow } from './blobShadow';
+import type { CabParts } from './cabModel';
 
 /** Builds a box part with a flat vertex colour, positioned in cab-local space (forward = +z). */
 function part(sx: number, sy: number, sz: number, x: number, y: number, z: number, color: number): THREE.BufferGeometry {
@@ -34,17 +35,23 @@ const SPRING_MAX_DT = 1 / 120;
 export const PAINT_MATERIAL_NAME = 'Paint';
 
 /**
- * Placeholder cab (greybox) with visual-only body motion (DESIGN §6.2): it leans in
- * turns, squats on throttle and dives on braking. The simulation never sees these springs.
- * Body panels use one material slot named "Paint" whose colour the shop sets (DESIGN §7, §13);
- * everything else keeps the shared vertex-colour material.
+ * The cab with visual-only body motion (DESIGN §6.2): it leans in turns, squats on throttle and
+ * dives on braking. The simulation never sees these springs. It starts as a greybox placeholder
+ * (instant, no download) and swaps to the Blender model once `useModel` gets it (DESIGN §13);
+ * if that never happens the placeholder simply stays. Body panels use one material named "Paint"
+ * whose colour the shop sets (DESIGN §7, §13); everything else shares one vertex-colour material.
  */
 export class CarView {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
-  private readonly frontWheels: THREE.Mesh[] = [];
-  private readonly brakeLights: THREE.Mesh;
+  /** Wheels that roll, and the subset that also steers (front). */
+  private spinWheels: THREE.Object3D[] = [];
+  private steerWheels: THREE.Object3D[] = [];
+  private wheelRadius = 0.36;
+  /** Placeholder meshes, removed when the model arrives. */
+  private readonly placeholder: THREE.Mesh[] = [];
   private readonly brakeMat: THREE.MeshBasicMaterial;
+  private readonly palette = new THREE.MeshLambertMaterial({ vertexColors: true });
   private readonly roll: Spring = { value: 0, velocity: 0 };
   private readonly pitch: Spring = { value: 0, velocity: 0 };
   private readonly paint: THREE.MeshLambertMaterial;
@@ -58,7 +65,7 @@ export class CarView {
     // Paint slot: white vertex colour, so the material colour alone sets the shade.
     const paintGeo = mergeGeometries([part(2.0, 0.7, 3.8, 0, 0.65, 0, 0xffffff), part(1.76, 0.1, 2.08, 0, 1.66, -0.25, 0xffffff)]);
     this.paint = new THREE.MeshLambertMaterial({ name: PAINT_MATERIAL_NAME, color: palette.cabBody });
-    this.body.add(new THREE.Mesh(paintGeo, this.paint));
+    this.addPlaceholder(this.body, new THREE.Mesh(paintGeo, this.paint));
     const bodyGeo = mergeGeometries([
       part(1.7, 0.62, 2.0, 0, 1.31, -0.25, palette.cabCabin),
       part(0.8, 0.32, 0.36, 0, 1.87, -0.25, palette.cabSign),
@@ -67,21 +74,21 @@ export class CarView {
       // Chequer stripe along both sides: reads as "taxi" from above.
       part(2.04, 0.12, 3.0, 0, 0.82, 0, palette.cabTrim),
     ]);
-    const bodyMesh = new THREE.Mesh(bodyGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
-    this.body.add(bodyMesh);
+    this.addPlaceholder(this.body, new THREE.Mesh(bodyGeo, this.palette));
 
     const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.32, 10);
     wheelGeo.rotateZ(Math.PI / 2);
     const wheelMat = new THREE.MeshLambertMaterial({ color: palette.cabTrim });
     const rearGeo = mergeGeometries([wheelGeo.clone().translate(0.92, 0.36, -1.25), wheelGeo.clone().translate(-0.92, 0.36, -1.25)]);
-    this.root.add(new THREE.Mesh(rearGeo, wheelMat));
+    this.addPlaceholder(this.root, new THREE.Mesh(rearGeo, wheelMat));
     for (const side of [1, -1]) {
       const w = new THREE.Mesh(wheelGeo, wheelMat);
       w.position.set(0.92 * side, 0.36, 1.25);
       // Steer about Y, then spin about the steered axle.
       w.rotation.order = 'YXZ';
-      this.frontWheels.push(w);
-      this.root.add(w);
+      this.spinWheels.push(w);
+      this.steerWheels.push(w);
+      this.addPlaceholder(this.root, w);
     }
 
     const lightGeo = mergeGeometries([
@@ -89,11 +96,40 @@ export class CarView {
       new THREE.BoxGeometry(0.4, 0.16, 0.06).translate(-0.7, 0.75, -1.92),
     ]);
     this.brakeMat = new THREE.MeshBasicMaterial({ color: 0x8a2a2a });
-    this.brakeLights = new THREE.Mesh(lightGeo, this.brakeMat);
-    this.body.add(this.brakeLights);
+    this.addPlaceholder(this.body, new THREE.Mesh(lightGeo, this.brakeMat));
 
     this.root.add(this.body);
     this.root.add(makeBlobShadow(2.8, 4.8, 0.45));
+  }
+
+  private addPlaceholder(parent: THREE.Object3D, mesh: THREE.Mesh): void {
+    this.placeholder.push(mesh);
+    parent.add(mesh);
+  }
+
+  /**
+   * Swaps the placeholder for the Blender cab. Same groups, so springs, the purchase pulse and paint
+   * keep working; the paint material instance is reused, so the current colour carries over.
+   * Draw calls: body, trim (merged), brake lights, 4 wheels.
+   */
+  useModel(parts: CabParts): void {
+    for (const m of this.placeholder) {
+      m.removeFromParent();
+      m.geometry.dispose();
+    }
+    this.placeholder.length = 0;
+    this.body.add(new THREE.Mesh(parts.body, this.paint), new THREE.Mesh(parts.trim, this.palette), new THREE.Mesh(parts.brakeLights, this.brakeMat));
+    this.spinWheels = [];
+    this.steerWheels = [];
+    for (const w of parts.wheels) {
+      const mesh = new THREE.Mesh(w.geometry, this.palette);
+      mesh.position.set(w.x, w.y, w.z);
+      mesh.rotation.order = 'YXZ';
+      this.root.add(mesh);
+      this.spinWheels.push(mesh);
+      if (w.front) this.steerWheels.push(mesh);
+    }
+    this.wheelRadius = parts.wheelRadius;
   }
 
   /** Repaints the cab instantly (shop). */
@@ -135,11 +171,9 @@ export class CarView {
     }
 
     const steer = clamp(car.yawRate * t.wheelSteerPerYawRate * Math.sign(car.forwardSpeed || 1), -t.wheelSteerMax, t.wheelSteerMax);
-    this.wheelSpin += (car.forwardSpeed / 0.36) * frameDt;
-    for (const w of this.frontWheels) {
-      w.rotation.y = steer;
-      w.rotation.x = this.wheelSpin;
-    }
+    this.wheelSpin += (car.forwardSpeed / this.wheelRadius) * frameDt;
+    for (const w of this.spinWheels) w.rotation.x = this.wheelSpin;
+    for (const w of this.steerWheels) w.rotation.y = steer;
 
     const braking = car.handbrakeStopping || (car.speed > 0.5 && car.accelForward * Math.sign(car.forwardSpeed) < -8);
     if (braking !== this.brakeOn) {

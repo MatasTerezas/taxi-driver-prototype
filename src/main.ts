@@ -57,6 +57,15 @@ const passengerView = new PassengerView(ridesTuning.passengerPool, ridesTuning, 
 const routeView = new RouteView(game.graph, ridesTuning, rideViewTuning);
 const garageView = new GarageView(grid, garageSignTuning);
 carView.setPaint(game.garage.paintColor());
+// The Blender cab (26 KB, plus the glTF loader in its own ~21 KB gz chunk) loads in the background; the
+// greybox cab drives until it arrives and stays if loading fails, so the model never delays the first
+// input or blocks the game (DESIGN §8, §10, §12).
+import('./render/cabModel')
+  .then(({ loadCabParts }) => loadCabParts(`${import.meta.env.BASE_URL}assets/cab.glb`))
+  .then(
+    (parts) => carView.useModel(parts),
+    (err: unknown) => console.warn('[cab] Blender model unavailable, keeping the placeholder:', err),
+  );
 stage.scene.add(
   buildTownView(grid),
   garageView.root,
