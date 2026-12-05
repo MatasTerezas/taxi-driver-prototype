@@ -63,6 +63,15 @@ body {
   backdrop-filter: blur(2px);
 }
 
+/* Invisible 8 px hit margin: a near-miss on Brake presses Brake instead of spawning the
+   joystick under the braking thumb. 8 px keeps Brake's and Exit's zones from overlapping. */
+.hud-btn::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+
 .hud-btn.small {
   top: calc(env(safe-area-inset-top) + 12px);
   left: calc(env(safe-area-inset-left) + 12px);
@@ -109,13 +118,11 @@ body {
   }
 }
 
+/* Size and margin come from src/config/input.ts at runtime (stickRadius, knobSize). */
 #joystick {
   position: absolute;
   left: 0;
   top: 0;
-  width: 120px;
-  height: 120px;
-  margin: -60px 0 0 -60px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.18);
   border: 3px solid rgba(255, 255, 255, 0.45);
@@ -126,9 +133,6 @@ body {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 54px;
-  height: 54px;
-  margin: -27px 0 0 -27px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.85);
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);

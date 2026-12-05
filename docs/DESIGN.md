@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v0.3 · 2026-12-03 · **approved in full** (§9 objectives approved after review, with timing-safety changes). Decisions: §15; changes: Changelog.
+> v0.4 · 2026-12-05 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick from real-phone feedback). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -67,8 +67,14 @@ Considered and rejected:
 
 ## 4. Controls (portrait, one thumb)
 
-One control for everything: a **floating joystick**. Touch anywhere in the lower ~70% of the screen (except the button area at the bottom right) and the stick appears under your thumb.
+One control for everything: a **fixed-anchor floating joystick** (touch and mouse). Touch anywhere in the lower ~70% of the screen (except the buttons) and the stick appears under your thumb.
 Two buttons add depth without being required: **Brake** (handbrake) and **Exit**.
+
+- **Anchor lock:** the base appears where the finger lands and stays there until that finger lifts. The knob follows the finger, clamped to the radius (~70 CSS px); direction and strength come from the knob's offset, with a small dead zone (12% of the radius). A new touch makes a new anchor. *Why:* on a real phone, a base that followed the thumb past the radius let the thumb wander across the screen, out of reach of Brake.
+- **Edges:** the anchor is kept ~28 px inside the frame edges, so the base never spawns half off-screen; the knob still starts under the finger.
+- **One owner per stick:** the stick is tracked by pointer id. A second finger (on Brake, on Exit or elsewhere) never moves, steals or cancels it. Up, cancel and lost capture release it; so do pause and blur. A stale owner (its up event lost) is dropped on the next touch, so input can't get stuck.
+- **Buttons:** Brake and Exit sit above the touch surface, so the stick can't spawn on them. Each has an invisible 8 px hit margin, so a near-miss presses the button instead of spawning the stick.
+- Radius, dead zone, knob size and edge margin live in `src/config/input.ts` and the `?debug` panel.
 
 | Situation | Input | Result |
 |---|---|---|
@@ -433,6 +439,10 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 
 ## Changelog
 
+- **v0.4 · 2026-12-05**
+  - §4: the joystick is now fixed-anchor (it no longer follows past the radius), tracked by pointer id, with an edge margin and 8 px button hit margins. Radius 60 → 70 px. Reason: real-phone feedback (the thumb wandered out of reach of Brake).
+  - §4: Brake and Exit positions reviewed and kept. Brake sits in the right thumb's resting arc. Exit is a rare tap while stopped, so sitting higher is fine and also guards against accidental exits.
+  - §10: pause on blur stays on all platforms (user's decision).
 - **v0.3 · 2026-12-03**
   - §9 approved; changes listed in §15.3. New §9 subsections: Timing safety, O6 cargo.
   - §1 and §8: intro ~45 s, 60 s guard.

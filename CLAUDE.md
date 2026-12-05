@@ -21,7 +21,7 @@ so prefer the simplest thing that plays well.
 - Write only inside this folder. Anything outside it (e.g. old projects) is read-only.
 - Respect approval gates: when the user says "stop and wait", finish the current step, report, and stop. Do not start the next phase on your own.
 - `Claude Code outputs/` belongs to the user (their saved answers). It is gitignored. Never read, edit, move or delete anything in it.
-- `docs/DESIGN.md` is approved in full (v0.3, 2026-12-03). Objectives stay data-driven (timings, assists and buzzers in data files).
+- `docs/DESIGN.md` is approved in full (v0.4, 2026-12-05). Objectives stay data-driven (timings, assists and buzzers in data files).
 - No commits or pushes unless asked. Never commit secrets: API keys (e.g. Blender MCP integrations) live in env vars or Blender preferences, never in the repo.
 - New dependency → one line saying why, in the prompt log or the handoff.
 
@@ -116,7 +116,7 @@ taxi-driver-prototype/
 │   ├── main.ts                             # wiring only: stage, game, views, input, HUD, loop, ?debug
 │   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map)
 │   ├── core/                               # math helpers, fixed 60 Hz loop with interpolation
-│   ├── input/                              # joystick, keyboard, buttons → one InputState (pure mapping in stickMath.ts)
+│   ├── input/                              # joystick, keyboard, buttons → one InputState (pure logic in stickMath.ts, stickTracker.ts)
 │   ├── world/                              # town grid from data, circle-vs-tile collision
 │   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, Game (modes)
 │   ├── render/                             # three.js views: stage/lighting, town, cab, walker, ring, camera rig, tire marks, smoke
@@ -134,10 +134,10 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Item | Status |
 |---|---|
 | Brief summary, CLAUDE.md, handoffs/, prompt log | DONE |
-| docs/DESIGN.md | APPROVED v0.3 (including objectives §9) |
+| docs/DESIGN.md | APPROVED v0.4 (including objectives §9) |
 | Git repo | DONE: local repo on `main`, no remote |
 | Blender 5.3 + MCP for Blender add-on | Add-on installed and answering on port 9876 |
 | Claude Code ↔ Blender MCP | CONNECTED 2026-12-03: `get_scene_info` via MCP returns the default scene |
-| Phase 1: foundation + driving (greybox) | DONE 2026-12-04, waiting for the user's feel feedback (real-phone check pending) |
+| Phase 1: foundation + driving (greybox) | DONE 2026-12-04. Phone feedback 2026-12-05: feel good; joystick changed to fixed-anchor (phone re-check pending) |
 | Rides, tips, shop, intro, objectives | NOT STARTED |
 | Assets (Blender MCP, CC0 kits) | NOT STARTED |
