@@ -13,8 +13,8 @@ export const cameraTuning = {
   widthSmoothTime: 0.4,
   /** The focus leads the target by this much of its velocity, s. */
   lookAheadTime: 0.35,
-  /** Max look-ahead, m. */
-  lookAheadMax: 7,
+  /** Max look-ahead, m. 8 = 0.35 s at the 23 m/s top speed, so the cap only bites during boosts. */
+  lookAheadMax: 8,
   /** Critically damped follow, s. */
   followSmoothTime: 0.25,
 

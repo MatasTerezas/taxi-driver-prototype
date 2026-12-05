@@ -4,19 +4,19 @@
  */
 export const carTuning = {
   // --- Speed ---
-  /** Top speed, m/s (16 ≈ 58 km/h at this town's scale). */
-  maxSpeed: 16,
+  /** Top speed, m/s (23 ≈ 83 km/h; the user's phone tuning, 2026-12-05). */
+  maxSpeed: 23,
   /** Reverse top speed, m/s. */
   reverseMaxSpeed: 6,
-  /** Time constant of the approach to target speed. 0.83 s gives ~70% of top speed in 1 s. */
-  accelTau: 0.83,
+  /** Time constant of the approach to target speed. 1.3 s gives ~54% of top speed (~12 m/s) in 1 s, ~70% in ~1.6 s. */
+  accelTau: 1.3,
   /** How much a large heading error lowers the target speed when not drifting (0 = none). */
   turnSlowdown: 0.35,
 
   // --- Braking ---
-  /** Release-to-brake deceleration, m/s². 16 m/s → 0 in ~0.6 s. */
+  /** Release-to-brake deceleration, m/s². 23 m/s → 0 in ~0.85 s (~10 m). */
   brakeDecel: 27,
-  /** Handbrake while going straight, m/s². 16 m/s → 0 in ~0.3 s. */
+  /** Handbrake while going straight, m/s². 23 m/s → 0 in ~0.43 s (~5 m). */
   handbrakeStopDecel: 54,
 
   // --- Steering ("point where you want to go") ---

@@ -40,25 +40,32 @@ function drive(c: Car, inp: InputState, seconds: number, w = world()): void {
 }
 
 describe('Car controller (R3 numbers from DESIGN §6)', () => {
-  it('reaches ~70% of top speed in ~1 s', () => {
+  it('reaches ~54% of top speed (~12 m/s) in 1 s, and ~70% by ~1.6 s', () => {
     const c = car();
     drive(c, input(0, 1, 1), 1);
-    expect(c.speed / carTuning.maxSpeed).toBeGreaterThan(0.6);
-    expect(c.speed / carTuning.maxSpeed).toBeLessThan(0.8);
+    expect(c.speed / carTuning.maxSpeed).toBeGreaterThan(0.48);
+    expect(c.speed / carTuning.maxSpeed).toBeLessThan(0.6);
+    // Never slower off the line than the first tuning (11.2 m/s at 1 s).
+    expect(c.speed).toBeGreaterThan(11);
+    drive(c, input(0, 1, 1), 0.6);
+    expect(c.speed / carTuning.maxSpeed).toBeGreaterThan(0.68);
   });
 
-  it('stops within ~0.6 s of letting go at cruising speed', () => {
+  it('stops within ~0.85 s and ~10 m of letting go at top speed', () => {
     const c = car();
     drive(c, input(0, 1, 1), 6);
+    const z0 = c.z;
     let t = 0;
     while (c.speed > 0.05 && t < 3) {
       c.step(input(0, 1, 0), DT, world());
       t += DT;
     }
-    expect(t).toBeLessThan(0.7);
+    expect(t).toBeLessThan(0.9);
+    // Rides rely on this: overshoot from top speed stays near the pickup radius (config/rides.ts).
+    expect(c.z - z0).toBeLessThan(10.5);
   });
 
-  it('handbrake going straight stops in ~0.3 s', () => {
+  it('handbrake going straight stops in ~0.45 s from top speed', () => {
     const c = car();
     drive(c, input(0, 1, 1), 6);
     let t = 0;
@@ -66,7 +73,7 @@ describe('Car controller (R3 numbers from DESIGN §6)', () => {
       c.step(input(0, 1, 1, true), DT, world());
       t += DT;
     }
-    expect(t).toBeLessThan(0.4);
+    expect(t).toBeLessThan(0.5);
   });
 
   it('turns to face the drag direction ("point where you want to go")', () => {
@@ -106,7 +113,7 @@ describe('Car controller (R3 numbers from DESIGN §6)', () => {
 
   it('handbrake in a turn starts a drift at lower speed', () => {
     const c = car();
-    drive(c, input(0, 1, 0.5), 2);
+    drive(c, input(0, 1, 0.4), 2);
     expect(c.speed).toBeLessThan(carTuning.driftMinSpeed);
     expect(c.speed).toBeGreaterThan(carTuning.handbrakeDriftMinSpeed);
     c.step(input(1, 0, 1, true), DT, world());
@@ -125,6 +132,20 @@ describe('Car controller (R3 numbers from DESIGN §6)', () => {
       expect(c.z + carTuning.bodyCircleOffset + carTuning.bodyRadius).toBeLessThanOrEqual(20 + 1e-6);
     }
     expect(bump).toBeGreaterThan(carTuning.bumpMinSpeed);
+  });
+
+  it('does not tunnel through a wall at top speed plus the largest drift boost', () => {
+    const c = car();
+    const w = world(20);
+    const fastest = carTuning.maxSpeed + carTuning.boostMax * carTuning.handbrakeBoostMul;
+    c.vz = fastest;
+    for (let i = 0; i < 120; i++) {
+      c.step(input(0, 1, 1), DT, w);
+      c.clearEvents();
+      expect(c.z + carTuning.bodyCircleOffset + carTuning.bodyRadius).toBeLessThanOrEqual(20 + 1e-6);
+    }
+    // One step must stay below the body radius, or push-out could resolve to the far side.
+    expect(fastest * DT).toBeLessThan(carTuning.bodyRadius);
   });
 
   it('nudges itself free when wedged against a wall with input held', () => {
