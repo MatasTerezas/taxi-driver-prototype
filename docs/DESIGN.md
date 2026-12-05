@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v0.5 · 2026-12-05 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback). Decisions: §15; changes: Changelog.
+> v0.6 · 2026-12-05 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -88,11 +88,12 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
 | Exit (R1) | **Exit** button, shown only when stopped. It sits above the Brake button and appears 0.3 s after the cab stops, so a brake tap can't turn into an accidental exit. | The driver steps out next to the door. Allowed with a passenger aboard: they wait, and the tip drains. |
 | Pick up (R2) | Stop within ~8 m of a waving passenger (a ground ring shows the radius and lights up when you're inside) | The passenger walks over and gets in (0.5–1.2 s, by distance). Driving off or getting out cancels boarding cleanly; they walk back and keep waving. 8 m, not 6, because a release from top speed rolls ~10 m: this leaves a ~0.6 s release window at top speed. |
 | Drop off (R2) | Stop inside the glowing zone | Cash and tip pay out. |
-| Shop | Stop on the garage pad | The shop panel opens; driving off closes it. |
+| Shop | Stop on the garage pad (0.25 s) | The shop panel opens over the upper half of the screen (not modal) and the camera looks ~12 m ahead, so the cab shows below it and the new paint is seen. Driving off (> 1.5 m/s), getting out or leaving the pad closes it; so do ✕ and Esc. After ✕/Esc it stays shut until the cab moves, so it doesn't pop straight back up. |
 
 - **Keyboard (required, for desktop reviewers):**
   - **WASD / arrow keys** act as the joystick and are screen-relative, like touch: 8 directions, smoothed so diagonals don't snap. Releasing all keys brakes, like letting go on touch.
   - **Space** = handbrake. **E** = exit (when stopped). **Esc / P** = pause. **Enter** = confirm in the shop and menus.
+  - **Shop:** **Tab / Shift+Tab** or **1–7** select (focus starts on the cheapest next upgrade), **Enter** buys, **Esc** closes the shop instead of pausing.
   - **Getting in works as on touch:** stand next to the cab while the ring fills. There is no enter key, because R1 asks for the progress cue.
   - Mouse drag also works as the joystick.
   - The game shows a centered 9:16 frame. Hints show key icons when the last input came from the keyboard.
@@ -164,18 +165,26 @@ In order of impact:
 | Careful | Grandma with a cake | Starts at +60%; each bump or hard brake costs a slice | O6 |
 | VIP | Top hat | A mix of all of the above; finale only | O10 |
 
-**Upgrades** are bought at the **garage**, a landmark near the start:
+**Upgrades** are bought at the **garage**, a landmark near the start. All values are data in `src/config/shop.ts`. The user's tuned car is Lv0; each level multiplies those base values (absolute per level, not stacked), so the base handling never changes (a Vitest check runs the old handling tests through the upgrade path at Lv0).
 
-| Upgrade | Effect per level | Draft prices |
-|---|---|---|
-| Engine | +12% top speed and acceleration | $40 / $80 / $140 |
-| Tires | More grip, longer drifts, bigger drift boost | $40 / $80 / $140 |
-| Paint & roof sign | Cosmetic (4 colors, 2 signs) | $20 each |
+| Upgrade | Lv1 | Lv2 | Price (Lv1 / Lv2) |
+|---|---|---|---|
+| Engine | Top speed ×1.12 (83 → 93 km/h), accel time constant ×0.7: **1 s from a stop 44 → 62 km/h**. Brakes ×1.12, so stopping time stays ~0.85 s. | ×1.24 (103 km/h), ×0.55: 77 km/h after 1 s; brakes ×1.24 | $60 / $120 |
+| Tires | Grip ×1.3, yaw limit ×1.25 at speed (×1.1 slow), drift boost ×1.4: **a full-speed 90° corner needs 13% less road (11.2 → 9.7 m, fits a 10 m street)** | grip ×1.6, yaw ×1.45 (×1.2), boost ×1.8: 21% less (8.8 m) | $60 / $120 |
+| Paint | 4 colours besides Taxi Yellow; owned colours switch for free | — | $20 each |
+
+- Roof signs are cut for now (*could*).
+- **Felt, not just a number:** Lv1 was picked from the simulation (Vitest): Engine Lv1 is ≥ 30% faster after 1 s; Tires Lv1 needs ≥ 10% less road for a full-speed corner. The panel shows each effect in plain words with "now → next" numbers computed from the live tuning (the corner number is simulated, not estimated).
+- **Prices scale from fares:** price = N "typical rides" × (fare at mid ride length + the regular tip's start), rounded to $5. One typical ride ≈ $22, so Lv1 = 2.75 rides = $60, Lv2 = 5.5 rides = $120, paint = 1 ride = $20. Changing the fare formula moves every price with it.
+- **Coupon hook:** `garage.grantCoupon()` makes the next Engine/Tires level free (shown as FREE). O3 will call it; nothing grants it in free roam.
+- **Goal visibility:** a top-right pill shows progress to the cheapest next Engine/Tires level ("$34 / $60 Engine Lv1"). Once it's affordable it turns orange and pulses ("Engine Lv1 ready!"), the garage gets a pulsing edge arrow, and the pad border and the sign over the garage pulse. Paint is cosmetic, so it isn't a goal.
+- **Purchase moment:** a rising arpeggio, the cab swells and wobbles, sparkle smoke, vibration (Android), the counter rolls down, new paint applies instantly, and a NEW! tag on the changed row. A "can't afford" tap gives a soft bonk and a shake.
+- **Save:** money, rides done, levels, paint and owned colours, coupons in `localStorage` (`taxi-save-v1`), validated and clamped on load; blocked storage just means no saving.
 
 **Pacing check:**
 
-- **By O3:** the player has ~$60 (intro $20 + O1 ~$25 + O2 $15). That buys one Lv1 upgrade.
-- **By O7:** they have ~$120. That's a real choice: Lv2 of the same upgrade, or Lv1 of the other plus paint.
+- **By O3:** the player has ~$60 (intro $20 + O1 ~$25 + O2 $15). That buys one Lv1 upgrade ($60), and the coupon makes it free anyway.
+- **By O7:** they have ~$120. That's a real choice: Lv2 of the same upgrade ($120), or Lv1 of the other plus paint ($80).
 - **Safety net:** O3 hands out a "grand opening" coupon, so the first upgrade is always affordable and the player can't get stuck there.
 
 ## 8. Intro: the first 60 seconds
@@ -301,13 +310,14 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - A passenger hailing for 90 s while more than 50 m from the cab is replaced elsewhere.
   - Free roam keeps up to 3 hailing at once.
   - Boarding and drop-off cancel cleanly if you drive off mid-animation.
+- **Shop:** never modal and derived from the cab every step: off the pad, out of the cab or moving > 1.5 m/s means closed. The stick works below the panel, and touches on the panel never reach the stick. ✕ and Esc always close it. Pause and blur work as usual (the overlay sits on top). Esc while paused resumes, it doesn't close the shop.
 - **Objectives:**
   - No hard fails: timers only change tips.
   - Every objective has a soft assist at ~75 s and a graceful end at 90 s (§9 Timing safety). O8 always ends at 90 s, auto-completing a ride in progress with pro-rata pay.
   - The first upgrade is guaranteed affordable.
 - **Lifecycle:**
   - The game pauses on `visibilitychange`/blur and resumes on tap.
-  - Progress saves to `localStorage` after each objective; a reload resumes at the start of the current objective.
+  - Money and upgrades save to `localStorage` on every payout and purchase (built). Objective progress will save after each objective; a reload resumes at the start of the current objective.
   - Resize and orientation changes are handled.
 - **Failures:**
   - If an asset fails to load, a **Retry** button appears instead of a blank screen.
@@ -381,6 +391,7 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - **One shared palette texture:** kit models get re-pointed to our palette in Blender so everything shares one material. Kenney kits usually use a small colormap texture; Quaternius models usually use flat-color materials.
   - **One lighting setup:** the same sun direction, hemisphere colors and fog in Blender's preview and in the game, so assets are judged under the light they ship with.
   - **Common rules:** 1 unit = 1 m, Y-up `.glb`, origin at the base center, consistent roundness/bevels and saturation. Hero assets lead the style, and kit pieces get recolored to match.
+- **Paint slot (built for the shop):** the cab has exactly **one repaintable material, named `Paint`** (body panels and roof). The game sets that material's base colour from `PAINTS` (`src/config/shop.ts`); everything else on the cab uses the shared palette material. The Blender cab must keep this rule: one material slot named `Paint` with a white/neutral base colour (no colour baked into its texture), so the tint is the colour. Then the Blender cab drops in with no shop rework. In code: `CarView.setPaint()` and `PAINT_MATERIAL_NAME` in `src/render/carView.ts`.
 - **Pipeline:**
   1. Hero assets are modeled in Blender via Blender MCP. Kit assets are imported into Blender and re-pointed to the palette. Both end up on one shared palette material.
   2. Export `.glb` with transforms applied, Y-up, 1 unit = 1 m.
@@ -445,6 +456,11 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v0.6 · 2026-12-05**
+  - §7: upgrades as built: Engine/Tires Lv1–2 as multipliers on the user's tuning (values and why they're felt), prices from fares ($60 / $120, paint $20), coupon hook, goal hint, purchase moment, save. Roof signs cut (*could*). Pacing check updated.
+  - §4: shop row (non-modal panel, camera shift, close rules) and shop keys. §10: shop safety, money/upgrade saving. §13: the single `Paint` material slot rule for the Blender cab.
+  - User decisions: 8 m pickup radius and current brakeDecel kept; the route line stays centred on the road. Phase 2 passed the phone check.
 
 - **v0.5 · 2026-12-05**
   - §6 (and §4 Stop/Handbrake rows): the user's phone tuning, maxSpeed 16 → 23 m/s and accelTau 0.83 → 1.3 s. Changed numbers: 1 s → ~54% of top (~12 m/s, was ~70% of 16 = 11.2); ~70% at ~1.6 s; release stop ~0.85 s / ~10 m (was ~0.6 s / ~5 m); handbrake stop ~0.45 s (was ~0.3 s). Tests updated to these numbers, not loosened silently.
