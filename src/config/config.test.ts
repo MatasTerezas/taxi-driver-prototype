@@ -6,6 +6,7 @@ import { footTuning } from './foot';
 import { inputTuning } from './input';
 import { juiceTuning } from './juice';
 import { ridesTuning } from './rides';
+import { shopTuning, UPGRADES } from './shop';
 import { TILE_RULES, TILE_SIZE } from './town';
 import { hudTuning, rideViewTuning } from './ui';
 
@@ -18,6 +19,7 @@ const all = {
   rides: ridesTuning,
   hud: hudTuning,
   rideView: rideViewTuning,
+  shop: shopTuning,
 };
 
 describe('tuning config', () => {
@@ -70,6 +72,10 @@ describe('ride tuning (R2)', () => {
     // centred one stopping distance before the passenger. As time at top speed:
     const windowS = (2 * along) / carTuning.maxSpeed;
     expect(windowS).toBeGreaterThan(0.5);
+    // With Engine Lv2 the top speed is higher, so the window at *its* top speed shrinks (~0.5 s).
+    // Still workable: most stops start below top speed, and a player who bought Lv2 has had practice.
+    const lv2Top = carTuning.maxSpeed * (UPGRADES.engine.levels[1]?.mul.maxSpeed ?? 1);
+    expect((2 * along) / lv2Top).toBeGreaterThan(0.45);
   });
 
   it('keeps the camera look-ahead at ~0.35 s up to top speed', () => {

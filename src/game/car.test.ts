@@ -3,6 +3,7 @@ import { carTuning } from '../config/car';
 import type { InputState } from '../input/input';
 import { makeCircleHit, type CircleHit, type CollisionWorld } from '../world/collision';
 import { Car } from './car';
+import { applyUpgrades } from './garage';
 
 const DT = 1 / 60;
 
@@ -28,9 +29,12 @@ function input(dirX: number, dirZ: number, magnitude: number, brake = false): In
   return { dirX: dirX / len, dirZ: dirZ / len, magnitude, brake, exit: false };
 }
 
-/** A car at the origin facing south (+z), the direction input (0, 1) points. */
+/**
+ * A car at the origin facing south (+z), the direction input (0, 1) points. Built through the upgrade
+ * path at Lv0 (as the game does), so these tests prove the base handling is unchanged by the shop.
+ */
 function car(): Car {
-  const c = new Car({ ...carTuning });
+  const c = new Car(applyUpgrades(carTuning, { engine: 0, tires: 0 }, { ...carTuning }));
   c.teleport(0, 0, 0);
   return c;
 }

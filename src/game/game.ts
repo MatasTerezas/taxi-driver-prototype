@@ -1,6 +1,7 @@
-import { carTuning } from '../config/car';
+import { carTuning, type CarTuning } from '../config/car';
 import { footTuning } from '../config/foot';
 import { ridesTuning } from '../config/rides';
+import { shopTuning, type UpgradeId } from '../config/shop';
 import { SPAWN } from '../config/town';
 import { wrapAngle } from '../core/math';
 import type { InputState } from '../input/input';
@@ -9,7 +10,10 @@ import { findCurbSpots, RoadGraph } from '../world/roadGraph';
 import type { TownGrid } from '../world/townGrid';
 import { Car } from './car';
 import { EnterRing } from './enterRing';
+import { applyUpgrades, Garage, type BuyResult } from './garage';
 import { RideSystem } from './rides';
+import { newProgress, type Progress } from './save';
+import { ShopGate } from './shopGate';
 import { Walker, type BlockingCircle } from './walker';
 
 export type Mode = 'foot' | 'hopIn' | 'drive';
@@ -28,11 +32,15 @@ export interface FrameEvents {
  * (src/game/rides.ts); a passenger aboard waits while the driver is on foot.
  */
 export class Game {
-  readonly car = new Car(carTuning);
+  /** Effective handling: the base tuning (live in ?debug) × owned upgrades, refreshed every step. */
+  readonly carTuning: CarTuning = { ...carTuning };
+  readonly car = new Car(this.carTuning);
   readonly walker = new Walker(footTuning);
   readonly ring = new EnterRing();
   readonly graph: RoadGraph;
   readonly rides: RideSystem;
+  readonly garage: Garage;
+  readonly shop = new ShopGate(shopTuning);
   mode: Mode = 'foot';
   /** 0–1 during the hop-in animation. */
   hopProgress = 0;
@@ -54,9 +62,13 @@ export class Game {
   constructor(
     private readonly grid: TownGrid,
     private readonly world: CollisionWorld,
+    readonly progress: Progress = newProgress(),
   ) {
     this.graph = new RoadGraph(grid);
-    this.rides = new RideSystem(this.graph, findCurbSpots(grid, this.graph, ridesTuning.dropCurbOffset), ridesTuning, footTuning);
+    const spots = findCurbSpots(grid, this.graph, ridesTuning.dropCurbOffset);
+    this.rides = new RideSystem(this.graph, spots, ridesTuning, footTuning, Math.random, progress.wallet);
+    this.garage = new Garage(progress.garage, ridesTuning, shopTuning);
+    applyUpgrades(carTuning, progress.garage.levels, this.carTuning);
     this.spawn();
   }
 
@@ -71,6 +83,7 @@ export class Game {
   }
 
   step(input: InputState, dt: number): void {
+    applyUpgrades(carTuning, this.garage.state.levels, this.carTuning);
     switch (this.mode) {
       case 'foot':
         this.stepFoot(input, dt);
@@ -83,6 +96,18 @@ export class Game {
         break;
     }
     this.rides.step(dt, this.car, this.mode === 'drive');
+    const c = this.car;
+    const onPad = this.grid.rule(this.grid.colAt(c.x), this.grid.rowAt(c.z))?.kind === 'garagePad';
+    this.shop.update(onPad, this.mode === 'drive', c.speed, c.stoppedTime);
+  }
+
+  /** Shop purchase (DESIGN §7); the new handling applies from the next step. */
+  buyUpgrade(id: UpgradeId): BuyResult {
+    return this.garage.buyUpgrade(id, this.rides.wallet);
+  }
+
+  choosePaint(id: string): BuyResult {
+    return this.garage.choosePaint(id, this.rides.wallet);
   }
 
   consumeEvents(): void {
