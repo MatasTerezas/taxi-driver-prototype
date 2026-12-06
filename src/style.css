@@ -667,11 +667,28 @@ body {
   pointer-events: none;
 }
 
+/* Collapsed tuning panel: a small arrow tab on the right edge, at the panel's top (debug.ts PANEL_TOP_PX). */
+#debug-tab {
+  position: absolute;
+  top: 200px;
+  right: 0;
+  width: 26px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px 0 0 8px;
+  font: 14px/30px system-ui;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 5;
+}
+
 /* lil-gui 0.21 names its root .lil-root. The page is touch-action: none, so the panel's list is its
    own vertical scroller (a scroll container resets touch-action for its contents). Debug only. */
 .lil-gui.lil-root {
   --width: 260px;
-  max-height: calc(100% - 124px - env(safe-area-inset-bottom));
+  /* Stops above the Brake button (bottom right), so the open panel never covers it. */
+  max-height: calc(100% - 200px - 170px - env(safe-area-inset-bottom));
   touch-action: pan-y;
 }
 

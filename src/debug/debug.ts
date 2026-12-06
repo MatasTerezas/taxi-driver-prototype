@@ -36,6 +36,27 @@ const STORAGE_KEY = 'taxi-debug-tuning-v3';
 
 type Groups = Record<string, Record<string, unknown>>;
 
+/** Whether the tuning panel was open or collapsed to its tab, kept across reloads (?debug only). */
+const PANEL_KEY = 'taxi-debug-panel-open';
+/** The tab and the panel's top edge, px: below the top HUD rows (style.css #debug-tab matches). */
+const PANEL_TOP_PX = 200;
+
+function loadPanelOpen(): boolean {
+  try {
+    return localStorage.getItem(PANEL_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function savePanelOpen(open: boolean): void {
+  try {
+    localStorage.setItem(PANEL_KEY, open ? '1' : '0');
+  } catch {
+    // Blocked storage: the panel just starts collapsed next time.
+  }
+}
+
 /** Copies saved values onto the live config objects; only known keys of the same type. Returns how many. */
 export function applySaved(target: Groups, saved: unknown): number {
   if (!saved || typeof saved !== 'object') return 0;
@@ -89,7 +110,7 @@ export interface DebugHooks {
     runner: ObjectiveRunner;
     /** Ends the current objective, flagged as skipped in the log. */
     skip(): void;
-    /** Back to the intro with a new timing run (money and upgrades stay). */
+    /** Back to the intro with a new timing run measured from now (money and upgrades stay). */
     restart(): void;
   };
 }
@@ -120,12 +141,17 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   const restored = applySaved(tuningSnapshot() as Groups, loadSaved());
   if (restored > 0) toast(`Debug: ${restored} saved slider value${restored > 1 ? 's' : ''} restored`);
 
-  const gui = new GUI({ title: 'Tuning', container: frame });
+  // Collapsed, the panel is a small arrow tab on the right edge, below the top HUD rows (pause, money, ride
+  // pill, objective banner) and far above the joystick and Brake. Its title bar collapses it back to the tab.
+  const tab = document.createElement('button');
+  tab.id = 'debug-tab';
+  tab.textContent = '◀';
+  tab.setAttribute('aria-label', 'Open the tuning panel');
+  frame.appendChild(tab);
+  const gui = new GUI({ title: 'Tuning ▶', container: frame });
   gui.domElement.style.position = 'absolute';
-  // Below the top HUD rows: pause, money, ride pill and the objective banner.
-  gui.domElement.style.top = '200px';
+  gui.domElement.style.top = `${PANEL_TOP_PX}px`;
   gui.domElement.style.right = '0';
-  gui.close();
 
   addNumbers(gui.addFolder('Car'), carTuning);
   addNumbers(gui.addFolder('Camera'), cameraTuning);
@@ -135,7 +161,6 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   addNumbers(gui.addFolder('Shop'), shopTuning);
   addNumbers(gui.addFolder('Upgrades (Lv5 targets, prices)'), upgradeTuning);
   addNumbers(gui.addFolder('Garage sign'), garageSignTuning);
-  gui.folders.forEach((f) => f.close());
   gui.onFinishChange(save);
 
   const actions = {
@@ -186,15 +211,42 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   gui.add(actions, 'resetCab').name('Reset cab');
   gui.add(actions, 'resetDefaults').name('Reset to defaults');
 
+  let panelOpen = loadPanelOpen();
+  let shopHides = false;
+  const applyVisibility = (): void => {
+    gui.domElement.style.display = panelOpen && !shopHides ? '' : 'none';
+    tab.style.display = !panelOpen && !shopHides ? '' : 'none';
+  };
+  const showPanel = (open: boolean): void => {
+    panelOpen = open;
+    if (open) {
+      gui.open();
+      gui.folders.forEach((f) => f.close());
+    }
+    savePanelOpen(open);
+    applyVisibility();
+  };
+  tab.addEventListener('click', () => showPanel(true));
+  // The title bar would fold the panel in place; here it collapses it back to the tab instead.
+  gui.domElement.addEventListener(
+    'click',
+    (e) => {
+      if (e.target !== gui.$title) return;
+      e.stopPropagation();
+      showPanel(false);
+    },
+    { capture: true },
+  );
+  showPanel(panelOpen);
+
   let frames = 0;
   let acc = 0;
   let worst = 0;
-  let guiHidden = false;
   return (frameDt: number): void => {
-    // The shop panel sits where the tuning bar is: hide the bar while the shop is open.
-    if (hooks.game.shop.open !== guiHidden) {
-      guiHidden = hooks.game.shop.open;
-      gui.domElement.style.display = guiHidden ? 'none' : '';
+    // The shop panel sits where the tuning panel is: hide the panel and its tab while the shop is open.
+    if (hooks.game.shop.open !== shopHides) {
+      shopHides = hooks.game.shop.open;
+      applyVisibility();
     }
     frames++;
     acc += frameDt;
