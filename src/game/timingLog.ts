@@ -29,7 +29,13 @@ export interface TimingRun {
   v: 1;
   /** When the run began (ISO date), to tell runs apart in exports. */
   startedAt: string;
-  /** Seconds from page open to the input unlock and to the first input (intro runs only). */
+  /**
+   * When the intro started, s on the page clock (`performance.now()`): 0 = page open (fresh load or reload).
+   * A Reset progress or Restart objectives in the same page starts a new run at that moment, so its first
+   * input is measured from the new intro start, not from page open (phase 6).
+   */
+  originSec: number;
+  /** Seconds from `originSec` to the input unlock and to the first input after it (intro runs only). */
   unlockSec: number | null;
   firstInputSec: number | null;
   /** Active seconds since the run began. */
@@ -46,8 +52,8 @@ export class TimingLog {
     this.run = run ?? TimingLog.fresh('');
   }
 
-  static fresh(startedAt: string): TimingRun {
-    return { v: 1, startedAt, unlockSec: null, firstInputSec: null, clock: 0, rows: [] };
+  static fresh(startedAt: string, originSec = 0): TimingRun {
+    return { v: 1, startedAt, originSec, unlockSec: null, firstInputSec: null, clock: 0, rows: [] };
   }
 
   /** Reads a stored run; anything malformed gives null (the caller starts a fresh one). */
@@ -62,6 +68,7 @@ export class TimingLog {
     return {
       v: 1,
       startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
+      originSec: typeof r.originSec === 'number' && Number.isFinite(r.originSec) ? r.originSec : 0,
       unlockSec: typeof r.unlockSec === 'number' ? r.unlockSec : null,
       firstInputSec: typeof r.firstInputSec === 'number' ? r.firstInputSec : null,
       clock: r.clock,
@@ -69,8 +76,19 @@ export class TimingLog {
     };
   }
 
-  newRun(startedAt: string): void {
-    this.run = TimingLog.fresh(startedAt);
+  /** A new run; `originSec` is the page-clock time of the intro start (0 = page open). */
+  newRun(startedAt: string, originSec = 0): void {
+    this.run = TimingLog.fresh(startedAt, originSec);
+  }
+
+  /** Records the input unlock at page-clock `nowSec` (relative to the run's origin). */
+  markUnlock(nowSec: number): void {
+    this.run.unlockSec = Math.max(0, nowSec - this.run.originSec);
+  }
+
+  /** Records the first input at page-clock `nowSec`; later calls change nothing. */
+  markFirstInput(nowSec: number): void {
+    if (this.run.firstInputSec === null) this.run.firstInputSec = Math.max(0, nowSec - this.run.originSec);
   }
 
   get current(): TimingRow | null {
@@ -143,8 +161,9 @@ export class TimingLog {
   /** Markdown table for the README / docs/PLAYTEST.md (DESIGN §11). */
   toMarkdown(): string {
     const f = (n: number): string => n.toFixed(1);
+    const from = this.run.originSec > 0 ? 'the intro restart' : 'page open';
     const lines = [
-      `Run ${this.run.startedAt || '(undated)'}: first input ${this.run.firstInputSec === null ? 'n/a' : `${f(this.run.firstInputSec)} s`} after page open` +
+      `Run ${this.run.startedAt || '(undated)'}: first input ${this.run.firstInputSec === null ? 'n/a' : `${f(this.run.firstInputSec)} s`} after ${from}` +
         ` (input unlocked at ${this.run.unlockSec === null ? 'n/a' : `${f(this.run.unlockSec)} s`}); total ${f(this.total)} s active.`,
       '',
       '| Segment | Target (range) | Active s | Paused s | Idle s | Assist | 90 s end | Skipped | In range |',

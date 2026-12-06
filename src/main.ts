@@ -408,13 +408,27 @@ const loop = new FixedLoop({
   },
 });
 
+/** Input count when the current timing run began (0 = page open): first input must come after it. */
+let inputMark = 0;
+
+/** Back to the intro with a new timing run measured from now (debug Reset progress / Restart objectives). */
+function restartObjectives(): void {
+  runner.restart(performance.now() / 1000);
+  inputMark = input.inputCount;
+  snapCamera();
+  persist();
+  saveTiming();
+}
+
 /** Objective HUD, audio and save for this frame's runner events (R4). */
 function handleObjectiveEvents(): void {
   const oe = runner.events;
-  const log = runner.log.run;
-  if (oe.unlocked) log.unlockSec = performance.now() / 1000;
-  // First input counts from page open (performance.now() starts at navigation), including load (DESIGN §8).
-  if (log.firstInputSec === null && runner.index === 0 && input.hasHadInput) log.firstInputSec = performance.now() / 1000;
+  const log = runner.log;
+  const now = performance.now() / 1000;
+  if (oe.unlocked) log.markUnlock(now);
+  // First input counts from page open (performance.now() starts at navigation), including load (DESIGN §8);
+  // after a restart in the same page, from the new intro start, and only for an input made after it.
+  if (runner.index === 0 && input.inputCount > inputMark) log.markFirstInput(now);
   if (oe.completed) {
     objHud.done(runner.doneName);
     audio.purchase();
@@ -471,10 +485,7 @@ if (new URLSearchParams(location.search).has('debug')) {
         rideHud.setMoney(0, false, false);
         shopPanel.refresh(wallet.money);
         // A fresh save starts at the intro (R4), with a new timing run.
-        runner.restart();
-        snapCamera();
-        persist();
-        saveTiming();
+        restartObjectives();
       },
       objectives: {
         runner,
@@ -483,12 +494,7 @@ if (new URLSearchParams(location.search).has('debug')) {
           persist();
           saveTiming();
         },
-        restart: () => {
-          runner.restart();
-          snapCamera();
-          persist();
-          saveTiming();
-        },
+        restart: restartObjectives,
       },
       poseCab: (pose) => carView.setPoseOverride(pose),
     });

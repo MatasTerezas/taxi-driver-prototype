@@ -59,4 +59,24 @@ describe('timing logger (DESIGN §11)', () => {
     expect(TimingLog.parse({ v: 2 })).toBeNull();
     expect(TimingLog.parse({ v: 1, rows: 'no', clock: 0 })).toBeNull();
   });
+
+  it('a restart in the same page measures first input from the new intro start, once', () => {
+    const log = new TimingLog();
+    log.newRun('load');
+    log.markFirstInput(4.1);
+    expect(log.run.firstInputSec).toBeCloseTo(4.1);
+    // Reset progress 200 s into the page: the new run's clock starts there.
+    log.newRun('restart', 200);
+    expect(log.run.firstInputSec).toBeNull();
+    log.markUnlock(203);
+    log.markFirstInput(205.5);
+    log.markFirstInput(260);
+    expect(log.run.unlockSec).toBeCloseTo(3);
+    expect(log.run.firstInputSec).toBeCloseTo(5.5);
+    expect(log.toMarkdown()).toContain('5.5 s after the intro restart');
+    // Old stored runs without an origin read as page open.
+    const old = { ...log.run } as Partial<typeof log.run>;
+    delete old.originSec;
+    expect(TimingLog.parse(old)?.originSec).toBe(0);
+  });
 });

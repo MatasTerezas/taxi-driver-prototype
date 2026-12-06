@@ -75,11 +75,18 @@ export class Input {
       this.exitLatched = true;
     });
 
-    window.addEventListener('pointerdown', () => (this.anyInputSeen = true), { capture: true });
-    window.addEventListener('keydown', () => (this.anyInputSeen = true), { capture: true });
+    const seen = (): void => {
+      this.anyInputSeen = true;
+      this.inputCount++;
+    };
+    window.addEventListener('pointerdown', seen, { capture: true });
+    window.addEventListener('keydown', seen, { capture: true });
   }
 
-  /** True once the player has touched, clicked or pressed anything (for first-input timing later). */
+  /** Touches, clicks and key presses so far: first-input timing compares it with its value at a run start. */
+  inputCount = 0;
+
+  /** True once the player has touched, clicked or pressed anything (vibration needs a user gesture). */
   get hasHadInput(): boolean {
     return this.anyInputSeen;
   }
