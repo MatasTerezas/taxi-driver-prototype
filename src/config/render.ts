@@ -10,6 +10,14 @@ export const renderTuning = {
   lowTierFrameMs: 18,
   lowTierHoldSeconds: 2,
   antialias: true,
+  /**
+   * Camera near plane = focus distance × this (≥ `nearMin`, m). The closest thing ever in view is a ~15 m
+   * roof at the bottom edge, ~0.5× the focus distance away at the 55° pitch, so 0.3 keeps a margin.
+   */
+  nearFrac: 0.3,
+  nearMin: 1,
+  /** Far plane this far past the fog's full point, m (everything beyond is fog colour anyway). */
+  farBeyondFog: 20,
 };
 
 export const lighting = {
@@ -63,7 +71,7 @@ export const palette = {
   pickupRingActive: 0xffe066,
   route: 0x39d7ff,
   dropZone: 0x5be37d,
-  /** Objectives (R4): intro coin trail, the O2 scarf owner, the O3 speed trap. */
+  /** Objectives (R4): intro coin trail, the O2 scarf owner, the O3 test-drive gate. */
   coin: 0xf6c032,
   ownerCoat: 0x8a6ad6,
   scarf: 0xe8483b,

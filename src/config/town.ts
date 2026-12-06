@@ -84,4 +84,11 @@ export const TOWN_LOOK = {
   treesPerEdgeTile: 2,
   laneDashLength: 2.2,
   laneDashWidth: 0.25,
+  /**
+   * Flat layers, m. The road plane is at 0 and spans the whole grid, so anything drawn over it must sit a
+   * clear step above (≥ 1 cm; depth precision is fine at that gap with the camera's fitted near plane).
+   * The grass ground sits below everything; water tops sit above the road plane (harbour row).
+   */
+  groundY: -0.1,
+  waterTop: 0.03,
 };

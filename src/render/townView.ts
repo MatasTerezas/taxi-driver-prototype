@@ -45,7 +45,7 @@ export function buildTownView(grid: TownGrid): THREE.Group {
     new THREE.MeshLambertMaterial({ color: palette.grass }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.03;
+  ground.position.y = L.groundY;
   group.add(ground);
 
   const road = new THREE.Mesh(
@@ -55,14 +55,17 @@ export function buildTownView(grid: TownGrid): THREE.Group {
   road.rotation.x = -Math.PI / 2;
   group.add(road);
 
-  // Open water south of the harbour edge.
+  // Open water south of the harbour edge. Water sits a clear step above the road plane (which spans the whole
+  // grid, harbour row included): level with it, the two z-fought and shimmered while the camera moved.
+  const waterH = L.waterTop - L.groundY;
+  // It reaches 1 m under the harbour row, so no side-face seam shows where they meet (same colour on top).
   boxes.push({
     x: 0,
-    y: -0.02,
-    z: grid.depth / 2 + 100,
+    y: L.groundY,
+    z: grid.depth / 2 + 99.5,
     sx: grid.width + 400,
-    sy: 0.02,
-    sz: 200,
+    sy: waterH,
+    sz: 201,
     color: palette.water,
   });
 
@@ -131,7 +134,14 @@ export function buildTownView(grid: TownGrid): THREE.Group {
           }
           break;
         case 'water':
-          boxes.push({ x: cx, y: -0.02, z: cz, sx: ts, sy: 0.02, sz: ts, color: palette.water });
+          // One box per horizontal run (below): side faces of neighbouring boxes left sparkling seams.
+          if (grid.rule(col - 1, row)?.kind === 'water') break;
+          {
+            let end = col;
+            while (grid.rule(end + 1, row)?.kind === 'water') end++;
+            const len = (end - col + 1) * ts;
+            boxes.push({ x: cx - ts / 2 + len / 2, y: L.groundY, z: cz, sx: len, sy: waterH, sz: ts, color: palette.water });
+          }
           break;
       }
     }

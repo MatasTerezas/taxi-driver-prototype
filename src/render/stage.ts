@@ -72,10 +72,25 @@ export class Stage {
     }
   }
 
-  /** Keeps the fog band around the focus point as the camera distance changes. */
+  /**
+   * Keeps the fog band around the focus point as the camera distance changes, and fits the depth range to
+   * it. The camera sits 50–240 m from the focus, so a fixed 0.5 m near plane wasted almost all depth
+   * precision close to the lens and flat layers far away shimmered while the camera moved (phones often
+   * have less depth precision than desktops). Nothing is ever closer than ~half the focus distance (the
+   * tallest roof at the bottom of the view), and nothing past the fog end can be seen.
+   */
   setFocusDistance(distance: number): void {
     this.fog.near = distance + lighting.fogStartBeyondFocus;
     this.fog.far = distance + lighting.fogEndBeyondFocus;
+    const near = Math.max(renderTuning.nearMin, distance * renderTuning.nearFrac);
+    const far = distance + lighting.fogEndBeyondFocus + renderTuning.farBeyondFog;
+    const cam = this.camera;
+    // Only when it moved noticeably: updateProjectionMatrix is cheap, but not free every frame.
+    if (Math.abs(cam.near - near) > near * 0.02 || Math.abs(cam.far - far) > far * 0.02) {
+      cam.near = near;
+      cam.far = far;
+      cam.updateProjectionMatrix();
+    }
   }
 
   render(): void {
