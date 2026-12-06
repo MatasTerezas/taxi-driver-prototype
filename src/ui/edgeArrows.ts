@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { HudTuning } from '../config/ui';
+import { fromPerimeter, spreadOnPerimeter, toPerimeter, type EdgeRect } from './edgeLayout';
 
 /** `garage` = an upgrade is affordable (lit, pulsing); `garageIdle` = always-on, subdued (DESIGN §7). */
 export type ArrowKind = 'passenger' | 'destination' | 'cab' | 'garage' | 'garageIdle';
@@ -15,18 +16,28 @@ interface Slot {
   y: number;
   angle: number;
   kind: ArrowKind | null;
+  /** This frame's layout, written to the DOM in end() once overlaps are resolved. */
+  nextX: number;
+  nextY: number;
+  nextAngle: number;
+  nextKind: ArrowKind;
 }
 
 /**
  * Edge-of-screen arrows for off-screen targets (DESIGN §5): hailing passengers, the destination,
  * the cab while on foot, and the garage (subdued, or lit and pulsing once an upgrade is affordable,
  * DESIGN §7). A fixed pool of DOM elements; each frame call begin(), point() per target, end().
- * Writes to the DOM only when a rounded value changes.
+ * Arrows that would overlap are nudged apart along the edge in end() (src/ui/edgeLayout.ts); each still
+ * points at its own target. Writes to the DOM only when a rounded value changes.
  */
 export class EdgeArrows {
   private readonly slots: Slot[] = [];
   private used = 0;
   private readonly v = new THREE.Vector3();
+  private readonly rect: EdgeRect = { left: 0, top: 0, right: 0, bottom: 0 };
+  private readonly perim: Float64Array;
+  private readonly order: Int32Array;
+  private readonly at = { x: 0, y: 0 };
 
   constructor(
     container: HTMLElement,
@@ -43,8 +54,23 @@ export class EdgeArrows {
       icon.className = 'edge-arrow-icon';
       el.append(pointer, icon);
       container.appendChild(el);
-      this.slots.push({ el, pointer, icon, shown: false, x: Number.NaN, y: Number.NaN, angle: Number.NaN, kind: null });
+      this.slots.push({
+        el,
+        pointer,
+        icon,
+        shown: false,
+        x: Number.NaN,
+        y: Number.NaN,
+        angle: Number.NaN,
+        kind: null,
+        nextX: 0,
+        nextY: 0,
+        nextAngle: 0,
+        nextKind: 'passenger',
+      });
     }
+    this.perim = new Float64Array(count);
+    this.order = new Int32Array(count);
   }
 
   begin(): void {
@@ -74,10 +100,42 @@ export class EdgeArrows {
     const halfH = (h - t.edgeArrowInsetBottom - t.edgeArrowInsetTop) / 2;
     sy += h / 2 - cy;
     const k = Math.min(halfW / Math.max(Math.abs(sx), 1e-3), halfH / Math.max(Math.abs(sy), 1e-3));
-    const px = Math.round(w / 2 + sx * k);
-    const py = Math.round(cy + sy * k);
-    const angle = Math.round((Math.atan2(sy, sx) * 180) / Math.PI);
+    slot.nextX = w / 2 + sx * k;
+    slot.nextY = cy + sy * k;
+    slot.nextAngle = Math.round((Math.atan2(sy, sx) * 180) / Math.PI);
+    slot.nextKind = kind;
+    const r = this.rect;
+    r.left = w / 2 - halfW;
+    r.right = w / 2 + halfW;
+    r.top = cy - halfH;
+    r.bottom = cy + halfH;
+  }
 
+  end(): void {
+    const r = this.rect;
+    const n = this.used;
+    for (let i = 0; i < n; i++) {
+      const slot = this.slots[i];
+      if (slot) this.perim[i] = toPerimeter(r, slot.nextX, slot.nextY);
+    }
+    const perimeter = 2 * (r.right - r.left + (r.bottom - r.top));
+    spreadOnPerimeter(this.perim, n, perimeter, this.t.edgeArrowSpacing, this.order);
+    for (let i = 0; i < n; i++) {
+      const slot = this.slots[i];
+      if (!slot) continue;
+      fromPerimeter(r, this.perim[i] ?? 0, this.at);
+      this.write(slot, Math.round(this.at.x), Math.round(this.at.y), slot.nextAngle, slot.nextKind);
+    }
+    for (let i = this.used; i < this.slots.length; i++) {
+      const slot = this.slots[i];
+      if (slot?.shown) {
+        slot.shown = false;
+        slot.el.classList.add('hidden');
+      }
+    }
+  }
+
+  private write(slot: Slot, px: number, py: number, angle: number, kind: ArrowKind): void {
     if (!slot.shown) {
       slot.shown = true;
       slot.el.classList.remove('hidden');
@@ -96,16 +154,6 @@ export class EdgeArrows {
     if (angle !== slot.angle) {
       slot.pointer.style.transform = `rotate(${angle}deg)`;
       slot.angle = angle;
-    }
-  }
-
-  end(): void {
-    for (let i = this.used; i < this.slots.length; i++) {
-      const slot = this.slots[i];
-      if (slot?.shown) {
-        slot.shown = false;
-        slot.el.classList.add('hidden');
-      }
     }
   }
 }

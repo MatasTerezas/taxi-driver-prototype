@@ -5,6 +5,8 @@ export const hudTuning = {
   /** ...and clear of the top HUD row (pause, money, ride pill) and the bottom buttons / home bar. */
   edgeArrowInsetTop: 128,
   edgeArrowInsetBottom: 150,
+  /** Arrows pointing the same way are nudged apart along the edge to at least this centre spacing, CSS px. */
+  edgeArrowSpacing: 50,
   /** Pay pops and coins start at the cab, kept at least this far inside the frame, CSS px. */
   payoutInset: 60,
   /** A target counts as on screen inside this fraction of the frame (NDC), so arrows show a bit early. */
