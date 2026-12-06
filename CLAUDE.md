@@ -116,15 +116,15 @@ taxi-driver-prototype/
 ├── public/assets/                          # optimized .glb (npm run assets:cab: gltf-transform meshopt)
 ├── src/
 │   ├── main.ts                             # wiring only: stage, game, views, input, HUD, loop, ?debug
-│   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map), rides (+ tip rules), shop (upgrades, paints, prices), ui
+│   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map), rides (+ tip rules), shop (upgrades, paints, prices), ui, objectives (intro + O1–O3 as data)
 │   ├── core/                               # math helpers, fixed 60 Hz loop with interpolation
 │   ├── input/                              # joystick, keyboard, buttons → one InputState (pure logic in stickMath.ts, stickTracker.ts)
 │   ├── world/                              # town grid from data, circle-vs-tile collision, road graph (BFS routes, curb spots)
-│   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), tips/fare, garage (upgrades, purchase rules), shop gate, save, Game (modes)
-│   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker
+│   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), tips/fare, garage (upgrades, purchase rules), shop gate, save, objectives (R4 state machine), timing log, Game (modes)
+│   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker, objective markers (coins, owner, speed trap)
 │   ├── audio/                              # Web Audio wrapper (synth engine, squeal, SFX)
-│   ├── ui/                                 # DOM HUD: Brake/Exit, money + ride pill + coins, edge arrows, shop panel, goal hint
-│   └── debug/                              # ?debug overlay + lil-gui (lazy chunk)
+│   ├── ui/                                 # DOM HUD: Brake/Exit, money + ride pill + coins, edge arrows, shop panel, goal hint, objective HUD (banner, hints, hand, card, Call cab)
+│   └── debug/                              # ?debug overlay + lil-gui (lazy chunk) + live timing table / export
 ├── docs/
 │   ├── DESIGN.md                           # design + performance budget
 │   ├── ART.md                              # style guide: palette, light, shapes, budgets, naming, CC0 kit candidates
@@ -146,5 +146,7 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Phase 3: shop and upgrades | DONE 2026-12-05: garage shop, paint, prices from fares, coupon hook, goal hint, save. Phone check DONE (9/9) |
 | Phase 4A: progression rework | DONE 2026-12-05: base 12 m/s / accelTau 2.0; Engine, Turbo, Tires Lv0–5; escalating prices; save v2; garage sign + arrow (phone check pending) |
 | Phase 4B: art direction + hero cab | DONE 2026-12-05: docs/ART.md, Blender cab (2.9k tris, 26 KB GLB) in game with fallback (user's phone look check pending) |
-| Tip types 2–4, intro, objectives | NOT STARTED |
+| Phase 5A: fixes (wheels, rebase Lv0, pacing, reverse, arrows) | DONE 2026-12-06: committed; DESIGN v0.8 |
+| Phase 5B: objective framework, timing logger, intro, O1–O3 | DONE 2026-12-06 (bot-verified in headless Edge; phone check + human timing runs pending); DESIGN v0.9, park moved NW |
+| Tip types 2–4, O4–O10 | NOT STARTED |
 | Other assets (driver, passengers, landmarks, CC0 kits) | NOT STARTED (kit candidates in docs/ART.md) |
