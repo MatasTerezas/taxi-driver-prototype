@@ -2,8 +2,8 @@
 export const hudTuning = {
   /** Edge arrows sit this far inside the frame's sides, CSS px. */
   edgeArrowInset: 34,
-  /** ...and clear of the top HUD row (pause, money, ride pill) and the bottom buttons / home bar. */
-  edgeArrowInsetTop: 128,
+  /** ...and clear of the top HUD rows (pause, money, ride pill, objective banner) and the bottom buttons / home bar. */
+  edgeArrowInsetTop: 168,
   edgeArrowInsetBottom: 150,
   /** Arrows pointing the same way are nudged apart along the edge to at least this centre spacing, CSS px. */
   edgeArrowSpacing: 50,
@@ -37,6 +37,24 @@ export const rideViewTuning = {
   beaconHeight: 16,
   /** Pickup ring line width, m. */
   pickupRingWidth: 0.35,
+};
+
+/** Objective HUD and markers (R4, DESIGN §8–9). */
+export const objectiveViewTuning = {
+  /** Intro camera glide: starts this wide and this far north of the driver, m; eased into the walk framing. */
+  glideStartWidth: 70,
+  glideStartOffsetZ: -26,
+  /** Toast time, s, and how long the free-roam card stays (a tap closes it sooner), s. */
+  toastTime: 2.6,
+  freeRoamCardSec: 3,
+  /** Coin spin, rad/s, and bob height, m. */
+  coinSpin: 4,
+  coinBob: 0.18,
+  /** Speed-trap posts sit this far outside the gate's half width, m; bar height, m. */
+  gatePostOut: 0.4,
+  gateHeight: 4.2,
+  /** The trap flashes green this long after a good pass, s. */
+  gateFlashTime: 1.2,
 };
 
 /** The garage landmark sign (DESIGN §7 goal visibility). */

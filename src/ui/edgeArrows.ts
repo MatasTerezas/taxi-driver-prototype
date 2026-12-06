@@ -2,10 +2,22 @@ import * as THREE from 'three';
 import type { HudTuning } from '../config/ui';
 import { fromPerimeter, spreadOnPerimeter, toPerimeter, type EdgeRect } from './edgeLayout';
 
-/** `garage` = an upgrade is affordable (lit, pulsing); `garageIdle` = always-on, subdued (DESIGN §7). */
-export type ArrowKind = 'passenger' | 'destination' | 'cab' | 'garage' | 'garageIdle';
+/**
+ * `garage` = an upgrade is affordable (lit, pulsing); `garageIdle` = always-on, subdued (DESIGN §7).
+ * `park`, `owner`, `gate` = objective markers (R4: the O2 park and scarf owner, the O3 speed trap).
+ */
+export type ArrowKind = 'passenger' | 'destination' | 'cab' | 'garage' | 'garageIdle' | 'park' | 'owner' | 'gate';
 
-const ICON: Record<ArrowKind, string> = { passenger: '🙋', destination: '🏁', cab: '🚕', garage: '🔧', garageIdle: '🔧' };
+const ICON: Record<ArrowKind, string> = {
+  passenger: '🙋',
+  destination: '🏁',
+  cab: '🚕',
+  garage: '🔧',
+  garageIdle: '🔧',
+  park: '🌳',
+  owner: '🧣',
+  gate: '📸',
+};
 
 interface Slot {
   el: HTMLElement;

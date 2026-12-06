@@ -8,6 +8,8 @@ import { ridesTuning } from '../config/rides';
 import { shopTuning, upgradeTuning } from '../config/shop';
 import { garageSignTuning } from '../config/ui';
 import type { Game } from '../game/game';
+import type { ObjectiveRunner } from '../game/objectives';
+import { TimingLog } from '../game/timingLog';
 import type { Stage } from '../render/stage';
 
 /** Everything that the "copy config" button exports, keyed like the config files. */
@@ -82,6 +84,14 @@ export interface DebugHooks {
   resetProgress(): void;
   /** Pins the cab body at a roll and pitch (rad), or null to release it (wheel-clipping checks). */
   poseCab(pose: { roll: number; pitch: number } | null): void;
+  /** Objective sequence (R4) and its timing log (DESIGN §11). */
+  objectives: {
+    runner: ObjectiveRunner;
+    /** Ends the current objective, flagged as skipped in the log. */
+    skip(): void;
+    /** Back to the intro with a new timing run (money and upgrades stay). */
+    restart(): void;
+  };
 }
 
 /**
@@ -99,6 +109,11 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
   const stats = document.createElement('div');
   stats.id = 'debug-stats';
   frame.appendChild(stats);
+  // Live timing table (DESIGN §11): rows outside their range are highlighted.
+  const timing = document.createElement('div');
+  timing.id = 'debug-timing';
+  frame.appendChild(timing);
+  const runner = hooks.objectives.runner;
 
   // Defaults are captured before saved values are applied, for "Reset to defaults".
   const defaults = JSON.parse(JSON.stringify(tuningSnapshot())) as Groups;
@@ -107,8 +122,8 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
 
   const gui = new GUI({ title: 'Tuning', container: frame });
   gui.domElement.style.position = 'absolute';
-  // Below the top HUD row and the ride pill.
-  gui.domElement.style.top = '116px';
+  // Below the top HUD rows: pause, money, ride pill and the objective banner.
+  gui.domElement.style.top = '200px';
   gui.domElement.style.right = '0';
   gui.close();
 
@@ -132,7 +147,18 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
       hooks.resetProgress();
       toast('Progress reset: $0, no upgrades');
     },
-    copyConfig: (): void => copyText(JSON.stringify(tuningSnapshot(), null, 2)),
+    copyConfig: (): void => copyText(JSON.stringify(tuningSnapshot(), null, 2), 'Config'),
+    skipObjective: (): void => {
+      hooks.objectives.skip();
+      toast('Objective skipped (flagged in the log)');
+    },
+    restartObjectives: (): void => {
+      hooks.objectives.restart();
+      toast('Objectives restarted: intro, new timing run');
+    },
+    copyTimingMd: (): void => copyText(runner.log.toMarkdown(), 'Timing table'),
+    copyTimingJson: (): void => copyText(runner.log.toJson(), 'Timing JSON'),
+    showTiming: true,
     resetCab: (): void => hooks.resetCab(),
     resetDefaults: (): void => {
       applySaved(tuningSnapshot() as Groups, defaults);
@@ -145,6 +171,12 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
       toast('Tuning reset to defaults');
     },
   };
+  const obj = gui.addFolder('Objectives + timing');
+  obj.add(actions, 'showTiming').name('Show timing table');
+  obj.add(actions, 'copyTimingMd').name('Copy timing (Markdown)');
+  obj.add(actions, 'copyTimingJson').name('Copy timing (JSON)');
+  obj.add(actions, 'skipObjective').name('Skip objective');
+  obj.add(actions, 'restartObjectives').name('Restart objectives');
   gui.add(actions, 'spawnPassenger').name('Spawn passenger now');
   gui.add(actions, 'skipRide').name('Skip ride');
   gui.add(actions, 'addMoney').name('Add $500');
@@ -181,10 +213,32 @@ export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: num
 ` +
       `eng ${lv.engine} turbo ${lv.turbo} tires ${lv.tires} top ${hooks.game.carTuning.maxSpeed.toFixed(1)} tau ${hooks.game.carTuning.accelTau.toFixed(2)}${hooks.game.shop.open ? ' SHOP' : ''}  ` +
       `${car.drifting ? 'DRIFT ' + car.driftTime.toFixed(1) + 's' : car.reversing ? 'REV' : ''}`;
+    timing.style.display = actions.showTiming ? '' : 'none';
+    if (actions.showTiming) timing.innerHTML = timingTable(runner);
     frames = 0;
     acc = 0;
     worst = 0;
   };
+}
+
+/** The log as a small HTML table (debug only, rebuilt twice a second). */
+function timingTable(r: ObjectiveRunner): string {
+  const run = r.log.run;
+  const f = (n: number): string => n.toFixed(1);
+  const rows = run.rows
+    .map((x) => {
+      const done = x.end !== null;
+      const bad = done && !x.skipped && !TimingLog.inRange(x);
+      const flags = `${x.assist ? 'A' : ''}${x.graceful ? 'G' : ''}${x.skipped ? 'S' : ''}`;
+      return `<tr class="${bad ? 'bad' : done ? '' : 'live'}"><td>${x.id}</td><td>${f(x.active)}</td><td>${x.min}–${x.max}</td><td>${f(x.idle)}</td><td>${flags}</td></tr>`;
+    })
+    .join('');
+  const first = run.firstInputSec === null ? '–' : f(run.firstInputSec);
+  const step = r.stepData?.kind ?? 'free roam';
+  return (
+    `<div>${r.current?.id ?? 'done'} · ${step} · ${f(r.time)} s · 1st input ${first} s · total ${f(r.log.total)} s</div>` +
+    `<table><tr><th>seg</th><th>s</th><th>range</th><th>idle</th><th>A/G/S</th></tr>${rows}</table>`
+  );
 }
 
 /** Adds a slider for every numeric key, with a range around its starting value. */
@@ -204,19 +258,19 @@ function addNumbers(folder: GUI, obj: Record<string, unknown>): void {
 }
 
 /** Clipboard API needs a secure context; a phone on http://<LAN-IP> isn't one, so fall back. */
-function copyText(text: string): void {
-  console.info('[debug] tuning config:\n' + text);
+function copyText(text: string, what: string): void {
+  console.info(`[debug] ${what}:\n${text}`);
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).then(
-      () => toast('Config copied'),
-      () => fallbackCopy(text),
+      () => toast(`${what} copied`),
+      () => fallbackCopy(text, what),
     );
     return;
   }
-  fallbackCopy(text);
+  fallbackCopy(text, what);
 }
 
-function fallbackCopy(text: string): void {
+function fallbackCopy(text: string, what: string): void {
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.style.position = 'fixed';
@@ -230,7 +284,7 @@ function fallbackCopy(text: string): void {
     ok = false;
   }
   ta.remove();
-  toast(ok ? 'Config copied' : 'Copy failed: see console');
+  toast(ok ? `${what} copied` : 'Copy failed: see console');
 }
 
 function toast(msg: string): void {

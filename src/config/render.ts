@@ -63,4 +63,11 @@ export const palette = {
   pickupRingActive: 0xffe066,
   route: 0x39d7ff,
   dropZone: 0x5be37d,
+  /** Objectives (R4): intro coin trail, the O2 scarf owner, the O3 speed trap. */
+  coin: 0xf6c032,
+  ownerCoat: 0x8a6ad6,
+  scarf: 0xe8483b,
+  gatePost: 0xf3efe2,
+  gateStripe: 0xff6b4a,
+  gatePassed: 0x5be37d,
 };

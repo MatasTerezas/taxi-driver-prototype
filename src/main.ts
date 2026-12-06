@@ -7,18 +7,20 @@ import { footTuning } from './config/foot';
 import { juiceTuning } from './config/juice';
 import { ridesTuning } from './config/rides';
 import { shopTuning, type UpgradeId } from './config/shop';
-import { garageSignTuning, hudTuning, rideViewTuning } from './config/ui';
+import { garageSignTuning, hudTuning, objectiveViewTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
 import { FixedLoop } from './core/loop';
 import { clamp, clamp01, lerp } from './core/math';
 import { Game } from './game/game';
 import type { UpgradeGoal } from './game/garage';
 import { assignProgress, browserStorage, clearProgress, loadProgress, newProgress, saveProgress } from './game/save';
+import { TIMING_KEY, TimingLog } from './game/timingLog';
 import { Input, type MenuKeys } from './input/input';
 import { shadowTexture } from './render/blobShadow';
 import { CameraRig, type CameraTarget } from './render/cameraRig';
 import { CarView } from './render/carView';
 import { GarageView } from './render/garageView';
+import { ObjectiveView } from './render/objectiveView';
 import { PassengerView } from './render/passengerView';
 import { RingView } from './render/ringView';
 import { RouteView } from './render/routeView';
@@ -30,6 +32,7 @@ import { WalkerView } from './render/walkerView';
 import { EdgeArrows } from './ui/edgeArrows';
 import { GoalHint } from './ui/goalHint';
 import { el, Hud } from './ui/hud';
+import { ObjectiveHud } from './ui/objectiveHud';
 import { RideHud } from './ui/rideHud';
 import { ShopPanel, type ShopItem } from './ui/shopPanel';
 import { TileCollisionWorld } from './world/collision';
@@ -45,8 +48,30 @@ const grid = new TownGrid(TOWN_MAP, TILE_RULES, TILE_SIZE);
 const world = new TileCollisionWorld(grid);
 // Money and upgrades persist across reloads (DESIGN §7); a blocked localStorage just means no saving.
 const storage = browserStorage();
-const game = new Game(grid, world, loadProgress(storage));
+
+/** The timing log (DESIGN §11) survives reloads, so finished rows of a run are kept. */
+function loadTiming(): TimingLog {
+  try {
+    const raw = storage?.getItem(TIMING_KEY);
+    return new TimingLog(TimingLog.parse(raw ? (JSON.parse(raw) as unknown) : null) ?? undefined);
+  } catch {
+    return new TimingLog();
+  }
+}
+
+function saveTiming(): void {
+  try {
+    storage?.setItem(TIMING_KEY, JSON.stringify(runner.log.run));
+  } catch {
+    // Storage full or blocked: the live table in ?debug still works.
+  }
+}
+
+const game = new Game(grid, world, loadProgress(storage), loadTiming());
 const wallet = game.rides.wallet;
+// R4: a fresh save starts the intro; a reload resumes the start of the saved objective (mid-intro restarts it).
+const runner = game.objectives;
+runner.start(game.progress.objective);
 
 const carView = new CarView(carTuning);
 const walkerView = new WalkerView();
@@ -56,6 +81,7 @@ const smoke = new Smoke(juiceTuning);
 const passengerView = new PassengerView(ridesTuning.passengerPool, ridesTuning, rideViewTuning, shadowTexture());
 const routeView = new RouteView(game.graph, ridesTuning, rideViewTuning);
 const garageView = new GarageView(grid, garageSignTuning);
+const objectiveView = new ObjectiveView(runner.coinLive.length, objectiveViewTuning);
 carView.setPaint(game.garage.paintColor());
 // The Blender cab (26 KB, plus the glTF loader in its own ~21 KB gz chunk) loads in the background; the
 // greybox cab drives until it arrives and stays if loading fails, so the model never delays the first
@@ -69,6 +95,7 @@ import('./render/cabModel')
 stage.scene.add(
   buildTownView(grid),
   garageView.root,
+  objectiveView.root,
   tireMarks.mesh,
   routeView.root,
   carView.root,
@@ -88,14 +115,17 @@ const input = new Input({
 const hud = new Hud(el('btn-brake'), el('btn-exit'));
 const audio = new GameAudio();
 const rig = new CameraRig(stage.camera, cameraTuning);
-// Passengers or the destination, plus the cab and the garage.
-const arrows = new EdgeArrows(el('edge-arrows'), ridesTuning.maxHailing + 3, stage.camera, hudTuning);
+// Passengers or the destination, plus the cab, the garage and one objective marker.
+const arrowLayer = el('edge-arrows');
+const arrows = new EdgeArrows(arrowLayer, ridesTuning.maxHailing + 4, stage.camera, hudTuning);
+let arrowPulse = false;
 const rideHud = new RideHud(frame, hudTuning);
 rideHud.setMoney(wallet.money, false, wallet.money > 0 || wallet.ridesDone > 0);
 const goalHint = new GoalHint(el('goal'), el('goal-text'), el('goal-fill'));
 const goal: UpgradeGoal = { id: null, level: 0, price: -1, affordable: false };
 const menu: MenuKeys = { confirm: false, cancel: false, cycle: 0, digit: 0 };
 const shopPanel = new ShopPanel(el('hud'), game.garage, carTuning, shopTuning, buy, () => game.shop.dismiss());
+const objHud = new ObjectiveHud(objectiveViewTuning);
 
 function persist(): void {
   saveProgress(storage, game.progress);
@@ -147,9 +177,17 @@ function updateArrows(): void {
     for (const p of r.passengers) if (p.state === 'hailing') arrows.point(p.x, p.z, 'passenger', w, h);
   }
   if (game.mode === 'foot') arrows.point(game.car.x, game.car.z, 'cab', w, h);
-  // Always findable (paint needs the garage even when everything is maxed); lit only when something is affordable.
-  if (!game.shop.open) arrows.point(garageView.padX, garageView.padZ, goal.affordable ? 'garage' : 'garageIdle', w, h);
+  for (const m of runner.markers) if (m.active) arrows.point(m.x, m.z, m.kind, w, h);
+  // Findable from O1 on (paint needs the garage even when everything is maxed); lit when something is
+  // affordable or an objective sends the player there (O3). The intro keeps to one idea at a time.
+  const garageLit = goal.affordable || runner.wantsGarage;
+  const intro = runner.current?.id === 'intro';
+  if (!game.shop.open && !intro) arrows.point(garageView.padX, garageView.padZ, garageLit ? 'garage' : 'garageIdle', w, h);
   arrows.end();
+  if (runner.pulse !== arrowPulse) {
+    arrowPulse = runner.pulse;
+    arrowLayer.classList.toggle('pulse', arrowPulse);
+  }
 }
 
 const camTarget: CameraTarget = { x: 0, z: 0, vx: 0, vz: 0, width: cameraTuning.widthOnFoot };
@@ -173,6 +211,19 @@ function updateCameraTarget(alpha: number): void {
     // Hopping in already widens toward driving framing.
     camTarget.width = game.mode === 'hopIn' ? cameraTuning.widthDrivingMin : cameraTuning.widthOnFoot;
   }
+  if (runner.glide >= 0) {
+    // Intro glide (DESIGN §8): from a wide view north of the driver, eased down into the walk framing.
+    const g = runner.glide;
+    const e = g * g * (3 - 2 * g);
+    camTarget.width = lerp(objectiveViewTuning.glideStartWidth, camTarget.width, e);
+    camTarget.z += lerp(objectiveViewTuning.glideStartOffsetZ, 0, e);
+    camTarget.vx = camTarget.vz = 0;
+  }
+}
+
+function snapCamera(): void {
+  updateCameraTarget(1);
+  rig.snap(camTarget);
 }
 
 updateCameraTarget(1);
@@ -180,11 +231,19 @@ rig.snap(camTarget);
 
 // --- Pause, focus and orientation (DESIGN §10: every state has an exit, no reload needed) ---
 let paused = false;
+let pausedAt = 0;
 let rotateBlocked = false;
 const landscapePhone = window.matchMedia('(orientation: landscape) and (pointer: coarse)');
 
 function setPaused(p: boolean): void {
   if (rotateBlocked && !p) return;
+  // Paused time is logged separately and never counts toward an objective (DESIGN §11).
+  if (p && !paused) {
+    pausedAt = performance.now();
+    saveTiming();
+  } else if (!p && paused) {
+    runner.log.addPaused((performance.now() - pausedAt) / 1000);
+  }
   paused = p;
   loop.paused = p;
   pauseOverlay.classList.toggle('hidden', !p || rotateBlocked);
@@ -201,9 +260,25 @@ function checkOrientation(): void {
 
 function resetCab(): void {
   game.resetCab();
-  updateCameraTarget(1);
-  rig.snap(camTarget);
+  snapCamera();
 }
+
+/** A tap (or key) skips the intro glide and closes cards (DESIGN §8). */
+function skipCinematic(): void {
+  if (paused) return;
+  runner.skipCinematic();
+  objHud.closeFreeRoamCard();
+}
+frame.addEventListener('pointerdown', skipCinematic, { capture: true });
+window.addEventListener('keydown', skipCinematic);
+objHud.callButton.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (paused || !game.canCallCab) return;
+  // Call cab (DESIGN §10): the cab pulls up on the nearest road; getting in still uses the ring.
+  game.callCab();
+  audio.chime();
+  smoke.burst(game.car.x, game.car.z, 0.8);
+});
 
 el('btn-pause').addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -261,6 +336,7 @@ const loop = new FixedLoop({
     }
     if (ev.door) audio.door();
     game.consumeEvents();
+    handleObjectiveEvents();
 
     const re = game.rides.events;
     if (re.boardStart) audio.chime();
@@ -278,6 +354,8 @@ const loop = new FixedLoop({
       smoke.update(frameDt, sliding, car.x, car.z, car.yaw, car.vx, car.vz);
     }
     updateCameraTarget(alpha);
+    // The glide drives the camera directly (snap), then update() places it.
+    if (runner.glide >= 0) rig.snap(camTarget);
     rig.update(camTarget, frameDt);
     stage.setFocusDistance(rig.distance);
     stage.camera.updateMatrixWorld();
@@ -286,6 +364,7 @@ const loop = new FixedLoop({
     const cabX = lerp(car.prevX, car.x, alpha);
     const cabZ = lerp(car.prevZ, car.z, alpha);
     passengerView.update(game.rides, alpha, frameDt, car.x, car.z, stage.camera.quaternion, rig.width);
+    objectiveView.update(runner, alpha, frameDt);
     routeView.update(game.rides, cabX, cabZ, frameDt);
     if (paid > 0) {
       // Clamped into the frame so the reward is always seen, even if the camera is still catching up.
@@ -308,7 +387,9 @@ const loop = new FixedLoop({
     garageView.update(frameDt, goal.affordable, stage.camera.quaternion, px, pz);
     shopPanel.setOpen(game.shop.open, wallet.money, input.keyboardUsedLast);
     shopPanel.update(frameDt, wallet.money);
-    goalHint.update(rideHud.moneyShown && !game.shop.open, goal, rideHud.displayedMoney);
+    // The intro keeps the screen to one idea at a time: the garage goal shows from O1 on (DESIGN §8).
+    goalHint.update(rideHud.moneyShown && !game.shop.open && runner.current?.id !== 'intro', goal, rideHud.displayedMoney);
+    objHud.update(runner, frameDt, { shopOpen: game.shop.open, moving: input.state.magnitude > 0.05, canCallCab: game.canCallCab });
     updateArrows();
 
     hud.update(driving, car.canExit);
@@ -326,6 +407,40 @@ const loop = new FixedLoop({
     debugTick?.(frameDt);
   },
 });
+
+/** Objective HUD, audio and save for this frame's runner events (R4). */
+function handleObjectiveEvents(): void {
+  const oe = runner.events;
+  const log = runner.log.run;
+  if (oe.unlocked) log.unlockSec = performance.now() / 1000;
+  // First input counts from page open (performance.now() starts at navigation), including load (DESIGN §8).
+  if (log.firstInputSec === null && runner.index === 0 && input.hasHadInput) log.firstInputSec = performance.now() / 1000;
+  if (oe.completed) {
+    objHud.done(runner.doneName);
+    audio.purchase();
+    if (!runner.current) objHud.showFreeRoamCard();
+  }
+  if (oe.started || oe.completed) {
+    persist();
+    saveTiming();
+  }
+  if (oe.toast) objHud.toast(oe.toast);
+  if (oe.pop) {
+    const at = toScreen(oe.popX, 2.5, oe.popZ);
+    const m = hudTuning.payoutInset;
+    objHud.pop(oe.pop, clamp(at.x, m, stage.width - m), clamp(at.y, m * 2, stage.height - m * 2));
+  }
+  if (oe.paid > 0) {
+    rideHud.setMoney(wallet.money, true, true);
+    audio.coin(false);
+    persist();
+  }
+  if (oe.gate) objectiveView.flashGate();
+  if (oe.nudge) objHud.nudge();
+  if (oe.assist) audio.chime();
+  if (oe.teleport) snapCamera();
+  runner.consumeEvents();
+}
 
 checkOrientation();
 loop.start();
@@ -355,6 +470,25 @@ if (new URLSearchParams(location.search).has('debug')) {
         carView.setPaint(game.garage.paintColor());
         rideHud.setMoney(0, false, false);
         shopPanel.refresh(wallet.money);
+        // A fresh save starts at the intro (R4), with a new timing run.
+        runner.restart();
+        snapCamera();
+        persist();
+        saveTiming();
+      },
+      objectives: {
+        runner,
+        skip: () => {
+          runner.skip();
+          persist();
+          saveTiming();
+        },
+        restart: () => {
+          runner.restart();
+          snapCamera();
+          persist();
+          saveTiming();
+        },
       },
       poseCab: (pose) => carView.setPoseOverride(pose),
     });
