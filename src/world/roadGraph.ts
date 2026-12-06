@@ -66,6 +66,44 @@ export class RoadGraph {
     }
   }
 
+  /**
+   * Road steps between two drivable tiles (UNREACHABLE if either isn't drivable or they don't connect).
+   * Backed by an all-pairs table over drivable tiles, built on first use (~400² Int16, a few ms), so ride
+   * planning can compare many candidate routes without a BFS each (DESIGN §9 ride sizing).
+   */
+  dist(a: number, b: number): number {
+    const t = this.table();
+    const ia = this.compact[a] ?? -1;
+    const ib = this.compact[b] ?? -1;
+    if (ia < 0 || ib < 0) return UNREACHABLE;
+    return t[ia * this.drivableCount + ib] ?? UNREACHABLE;
+  }
+
+  private compact = new Int32Array(0);
+  private drivableCount = 0;
+  private pairs: Int16Array | null = null;
+
+  private table(): Int16Array {
+    if (this.pairs) return this.pairs;
+    this.compact = new Int32Array(this.size).fill(-1);
+    const tiles: number[] = [];
+    for (let i = 0; i < this.size; i++) {
+      if (!this.isDrivable(i)) continue;
+      this.compact[i] = tiles.length;
+      tiles.push(i);
+    }
+    const n = tiles.length;
+    this.drivableCount = n;
+    const pairs = new Int16Array(n * n);
+    const field = this.makeField();
+    for (let r = 0; r < n; r++) {
+      this.distancesFrom(tiles[r] ?? 0, field);
+      for (let c = 0; c < n; c++) pairs[r * n + c] = field[tiles[c] ?? 0] ?? UNREACHABLE;
+    }
+    this.pairs = pairs;
+    return pairs;
+  }
+
   /** A field sized for this graph. Allocate once, at start-up. */
   makeField(): Int16Array {
     return new Int16Array(this.size).fill(UNREACHABLE);

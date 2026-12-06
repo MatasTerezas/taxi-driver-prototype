@@ -6,7 +6,7 @@ import type { ObjectiveRunner } from '../game/objectives';
 
 /**
  * World markers for the objectives (R4, DESIGN §8–9): the intro coin trail, the O2 scarf owner and the
- * O3 speed trap. A handful of meshes built once; per frame only transforms and visibility change.
+ * O3 test-drive gate. A handful of meshes built once; per frame only transforms and visibility change.
  */
 export class ObjectiveView {
   readonly root = new THREE.Group();
@@ -18,6 +18,7 @@ export class ObjectiveView {
   private readonly ownerScarf: THREE.Mesh;
   private readonly gate = new THREE.Group();
   private readonly gateBarMat: THREE.MeshLambertMaterial;
+  private readonly coinRadius: number;
   private time = 0;
   private gateFlash = 0;
   private readonly m = new THREE.Matrix4();
@@ -31,7 +32,8 @@ export class ObjectiveView {
     count: number,
     private readonly t: typeof objectiveViewTuning,
   ) {
-    const coinGeo = new THREE.CylinderGeometry(introCoinTuning.radius * 0.42, introCoinTuning.radius * 0.42, 0.16, 18);
+    this.coinRadius = introCoinTuning.radius * t.coinSizeFrac;
+    const coinGeo = new THREE.CylinderGeometry(this.coinRadius, this.coinRadius, 0.16, 18);
     coinGeo.rotateX(Math.PI / 2);
     this.coins = new THREE.InstancedMesh(coinGeo, new THREE.MeshLambertMaterial({ color: palette.coin, emissive: 0x6a4a00 }), count);
     this.coins.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -57,7 +59,7 @@ export class ObjectiveView {
     this.owner.add(this.ownerBody, head, scarf, this.ownerArm, this.ownerBeacon);
     this.owner.visible = false;
 
-    // Speed trap: two posts and a striped bar across the road.
+    // Test-drive gate: two posts and a striped bar across the road.
     const half = gateTuning.halfWidth + t.gatePostOut;
     const postGeo = new THREE.BoxGeometry(0.35, t.gateHeight, 0.35);
     postGeo.translate(0, t.gateHeight / 2, 0);
@@ -89,9 +91,11 @@ export class ObjectiveView {
     const t = this.t;
 
     let live = 0;
+    // The coin stands on edge: its lowest point (centre − radius − bob) stays this clear of the road.
+    const coinY = this.coinRadius + t.coinBob + t.coinClearance;
     for (let i = 0; i < r.coinLive.length; i++) {
       if (r.coinLive[i]) {
-        this.pos.set(r.coinX[i] ?? 0, 1 + Math.sin(this.time * 3 + i) * t.coinBob, r.coinZ[i] ?? 0);
+        this.pos.set(r.coinX[i] ?? 0, coinY + Math.sin(this.time * 3 + i) * t.coinBob, r.coinZ[i] ?? 0);
         this.q.setFromAxisAngle(this.up, this.time * t.coinSpin + i * 0.7);
         this.m.compose(this.pos, this.q, this.scl);
         live++;

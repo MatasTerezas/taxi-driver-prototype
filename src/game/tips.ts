@@ -45,6 +45,15 @@ function drainingStrategy(d: Extract<TipRuleData, { kind: 'draining' }>): TipStr
   };
 }
 
+/** The largest tip a rule can pay, as a fraction of the fare (pacing bounds, DESIGN §7). */
+export function tipMaxPct(id: TipRuleId): number {
+  const d: TipRuleData = TIP_RULES[id];
+  switch (d.kind) {
+    case 'draining':
+      return d.startPct;
+  }
+}
+
 export function makeTipStrategy(data: TipRuleData): TipStrategy {
   switch (data.kind) {
     case 'draining':

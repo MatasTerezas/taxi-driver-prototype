@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { carTuning } from '../config/car';
 import { footTuning } from '../config/foot';
-import { INTRO_COINS, OBJECTIVES, objectiveTiming, type ObjectiveData, type PlaceId } from '../config/objectives';
+import { INTRO_COINS, introCoinTuning, OBJECTIVES, objectiveTiming, type ObjectiveData, type PlaceId } from '../config/objectives';
 import { ridesTuning } from '../config/rides';
-import { shopTuning, type UpgradeId } from '../config/shop';
+import { shopTuning, UPGRADE_IDS, UPGRADE_MAX_LEVEL, type UpgradeId } from '../config/shop';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from '../config/town';
 import type { InputState } from '../input/input';
 import { TileCollisionWorld } from '../world/collision';
 import { UNREACHABLE } from '../world/roadGraph';
 import { TownGrid } from '../world/townGrid';
 import { Game } from './game';
-import { applyUpgrades } from './garage';
+import { driveLegSec, rideFloorSec, type FloorTuning } from './floor';
+import { applyUpgrades, upgradePrice } from './garage';
+import { computeFare, tipMaxPct } from './tips';
 import type { ObjectiveRunner } from './objectives';
 
 const DT = 1 / 60;
@@ -36,14 +38,45 @@ function tuningAt(levels: Record<UpgradeId, number>): typeof carTuning {
 const px = (r: ObjectiveRunner, id: PlaceId): number => r.placeX(id);
 const pz = (r: ObjectiveRunner, id: PlaceId): number => r.placeZ(id);
 
-/**
- * Fastest-possible model for the 30 s floors (DESIGN §9): road distance (the cab can't cut through blocks;
- * minus one tile, since it can stop anywhere in the end tiles) at the level's top speed from the first metre,
- * plus the launch lag (accelTau) for each standing start, no cornering loss, walking at full run speed
- * in straight lines, and only the fixed interaction times (exit delay, ring fill, hop-in, shop open delay).
- */
+/** The shared floor model (src/game/floor.ts, DESIGN §9): one road leg flat out. */
 function driveLeg(steps: number, t: typeof carTuning, standingStart: boolean): number {
-  return Math.max(0, steps * TILE_SIZE - TILE_SIZE) / t.maxSpeed + (standingStart ? t.accelTau : 0);
+  return driveLegSec(steps, t, TILE_SIZE, standingStart);
+}
+
+/** Road tiles of the garage pad (the shop opens there). */
+function padTiles(g: Game): number[] {
+  const out: number[] = [];
+  for (let row = 0; row < g.grid.rows; row++) {
+    for (let col = 0; col < g.grid.cols; col++) if (g.grid.rule(col, row)?.kind === 'garagePad') out.push(g.graph.index(col, row));
+  }
+  return out;
+}
+
+function floorTuning(o: ObjectiveData): FloorTuning {
+  // The best handling the objective allows, plus a Turbo level on top for safety.
+  return { base: tuningAt(LV0), best: tuningAt({ ...o.maxLevels, turbo: Math.min(5, o.maxLevels.turbo + 1) }), rides: ridesTuning, tile: TILE_SIZE };
+}
+
+const LV0 = { engine: 0, turbo: 0, tires: 0 };
+
+/** Every engine level up to the objective's cap: route sizing must hold at each (the cab may have any). */
+function engineLevels(o: ObjectiveData): number[] {
+  return Array.from({ length: o.maxLevels.engine + 1 }, (_, i) => i);
+}
+
+/** Lower bound on the distance a planned ride makes the cab drive: road route minus one tile per leg. */
+function drivenMin(g: Game): number {
+  return g.rides.routeMeters - (g.rides.viaCount + 1) * TILE_SIZE;
+}
+
+/** Configures the ride plan for an objective at an engine level, as the runner does. */
+function planFor(g: Game, o: ObjectiveData, engine: number): number {
+  const id = OBJECTIVES.indexOf(o);
+  g.objectives.start(id);
+  g.garage.state.levels.engine = engine;
+  applyUpgrades(carTuning, g.garage.state.levels, g.carTuning);
+  runFor(g, DT);
+  return g.rides.plan.destMeters;
 }
 
 describe('objective data (R4, DESIGN §8–9)', () => {
@@ -99,26 +132,174 @@ describe('objective data (R4, DESIGN §8–9)', () => {
     expect(meters).toBeLessThanOrEqual(140);
   });
 
-  it('duration-sized rides fit the town at Lv0 and Lv5 (B3: a faster cab gets a longer route)', () => {
+  it('length-sized routes are always delivered, Lv0 to Lv5: checkpoints fill in when the town is too small', () => {
     const g = makeGame();
-    const f = g.graph.makeField();
-    const seconds = 20;
+    const plan = g.rides.plan;
     for (const lv of [0, 5]) {
-      const t = tuningAt({ engine: lv, turbo: lv, tires: lv });
-      const target = seconds * ridesTuning.cruiseSpeedFrac * t.maxSpeed;
-      let fits = 0;
-      for (const from of g.rides.spots) {
-        g.graph.distancesFrom(from.roadIndex, f);
-        const ok = g.rides.spots.some((s) => Math.abs((f[s.roadIndex] ?? UNREACHABLE) * TILE_SIZE - target) <= target * 0.2);
-        if (ok) fits++;
+      const v = tuningAt({ engine: lv, turbo: 0, tires: 0 }).maxSpeed;
+      for (const sec of [20, 30, 40]) {
+        plan.destKind = 'meters';
+        plan.directOnly = false;
+        plan.destMeters = sec * v;
+        let vias = 0;
+        for (let i = 0; i < g.rides.spots.length; i++) {
+          g.rides.planFrom(i);
+          expect(drivenMin(g), `Lv${lv} ${sec} s from spot ${i}`).toBeGreaterThanOrEqual(plan.destMeters);
+          // Not absurdly long either: within the slack (+ one tile per leg of rounding).
+          expect(g.rides.routeMeters).toBeLessThanOrEqual((plan.destMeters + (g.rides.viaCount + 2) * TILE_SIZE) * (1 + ridesTuning.routeSlack));
+          vias += g.rides.viaCount;
+        }
+        if (lv === 0 && sec === 20) expect(vias).toBeLessThan(g.rides.spots.length);
       }
-      // From nearly every pickup there is a drop-off of the right length (a few corner spots get the closest).
-      expect(fits / g.rides.spots.length).toBeGreaterThan(0.9);
     }
   });
 });
 
-describe('30 s floors by layout (DESIGN §9 timing safety)', () => {
+/**
+ * Upper bound on what an objective can pay (DESIGN §7 pacing, §9 maxLevels): each ride at its longest
+ * possible route (all slack and checkpoint rounding) at the fastest engine the objective allows, with the
+ * largest tip its rule can reach, plus coins and rewards.
+ */
+function incomeMax(g: Game, o: ObjectiveData): number {
+  let money = 0;
+  if (o.id === 'intro') money += INTRO_COINS.length * introCoinTuning.value;
+  for (const s of o.steps) if (s.kind === 'reachOwner') money += s.reward;
+  money += o.bonus ?? 0;
+  const ride = o.ride;
+  if (!ride) return money;
+  let meters = 0;
+  if (ride.dest.kind === 'place') {
+    const r = g.objectives;
+    const from = g.rides.spots[g.rides.nearestSpot(r.placeX(ride.spawnAt ?? 'introPassenger'), r.placeZ(ride.spawnAt ?? 'introPassenger'))];
+    const to = g.rides.spots[g.rides.nearestSpot(r.placeX(ride.dest.place), r.placeZ(ride.dest.place))];
+    meters = from && to ? g.graph.dist(from.roadIndex, to.roadIndex) * TILE_SIZE : 0;
+  } else {
+    const v = tuningAt({ ...LV0, engine: o.maxLevels.engine }).maxSpeed;
+    meters = (ride.dest.fastestSec * v + (ridesTuning.maxVia + 2) * TILE_SIZE) * (1 + ridesTuning.routeSlack);
+  }
+  const fare = computeFare(meters, ridesTuning);
+  return money + (fare + Math.ceil(fare * tipMaxPct(ride.tipRule))) * (o.ridesMax ?? 1);
+}
+
+/** Levels of one upgrade that `money` (plus coupons) buys, cheapest first: an upper bound per upgrade. */
+function affordable(g: Game, id: UpgradeId, money: number, coupons: number): number {
+  let lv = 0;
+  let left = money;
+  while (lv < UPGRADE_MAX_LEVEL) {
+    const price = coupons > 0 ? 0 : upgradePrice(id, lv + 1, ridesTuning, shopTuning);
+    if (coupons > 0) coupons--;
+    else if (price > left) break;
+    else left -= price;
+    lv++;
+  }
+  void g;
+  return lv;
+}
+
+/** Most money a player can hold when objective `id` starts (nothing spent). */
+function moneyBefore(g: Game, id: ObjectiveData['id']): number {
+  let money = 0;
+  for (const o of OBJECTIVES) {
+    if (o.id === id) return money;
+    money += incomeMax(g, o);
+  }
+  return money;
+}
+
+/** Handling of every level mix `money` and `coupons` can buy, cheapest levels first per upgrade. */
+function affordableTunings(money: number, coupons: number): (typeof carTuning)[] {
+  const out: (typeof carTuning)[] = [];
+  for (let e = 0; e <= UPGRADE_MAX_LEVEL; e++) {
+    for (let t = 0; t <= UPGRADE_MAX_LEVEL; t++) {
+      // A coupon pays for the dearest level in the mix (the best case for the player).
+      const prices: number[] = [];
+      for (let l = 1; l <= e; l++) prices.push(upgradePrice('engine', l, ridesTuning, shopTuning));
+      for (let l = 1; l <= t; l++) prices.push(upgradePrice('turbo', l, ridesTuning, shopTuning));
+      prices.sort((a, b) => b - a);
+      const total = prices.slice(coupons).reduce((s2, p) => s2 + p, 0);
+      if (total <= money) out.push(tuningAt({ engine: e, turbo: t, tires: 0 }));
+    }
+  }
+  return out;
+}
+
+describe('pacing vs levels (DESIGN §7, §9 maxLevels)', () => {
+  it('the intro cannot pay for Lv1, so O1 is driven at Lv0', () => {
+    const g = makeGame();
+    const intro = obj('intro');
+    for (const id of UPGRADE_IDS) expect(incomeMax(g, intro)).toBeLessThan(upgradePrice(id, 1, ridesTuning, shopTuning));
+  });
+
+  it("every objective's maxLevels covers anything the money before it (and its coupon) could buy", () => {
+    const g = makeGame();
+    let money = 0;
+    let coupons = 0;
+    for (const o of OBJECTIVES) {
+      const own = o.steps.some((s) => s.kind === 'buy' && s.coupon) ? 1 : 0;
+      for (const id of UPGRADE_IDS) {
+        expect(o.maxLevels[id], `${o.id} ${id} with $${money.toFixed(0)}`).toBeGreaterThanOrEqual(affordable(g, id, money, coupons + own));
+      }
+      money += incomeMax(g, o);
+      coupons += own;
+    }
+  });
+});
+
+describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of every objective', () => {
+  it('O1 Find a Fare: every passenger it can offer, at every level it allows, takes ≥ 30 s flat out', () => {
+    const g = makeGame();
+    const o1 = obj('O1');
+    const ride = o1.ride;
+    if (!ride?.pickupSec || ride.dest.kind !== 'duration') throw new Error('O1 is a sized ride');
+    expect(rideFloorSec(ride, floorTuning(o1))).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+    for (const engine of engineLevels(o1)) {
+      const meters = planFor(g, o1, engine);
+      const plan = g.rides.plan;
+      expect(plan.directOnly).toBe(true);
+      // Every pickup the search can offer from any cab position: by road at least the minimum away, with a
+      // direct ride long enough. The spawn first looks up to the maximum and only then relaxes the maximum
+      // (never the minimum or the ride), so it always finds its three choices among these.
+      const offered = new Set<number>();
+      let relaxed = 0;
+      let cabs = 0;
+      for (let cab = 0; cab < g.graph.size; cab++) {
+        if (!g.graph.isDrivable(cab)) continue;
+        cabs++;
+        let inRange = 0;
+        let beyond = 0;
+        for (let i = 0; i < g.rides.spots.length; i++) {
+          const sp = g.rides.spots[i];
+          if (!sp) continue;
+          const m = g.graph.dist(cab, sp.roadIndex) * TILE_SIZE;
+          if (m < plan.pickupRoadMin) continue;
+          g.rides.planFrom(i);
+          if (g.rides.viaCount > 0 || drivenMin(g) < meters) continue;
+          offered.add(i);
+          if (m <= plan.pickupRoadMax) inRange++;
+          else beyond++;
+        }
+        expect(inRange + beyond, `cab tile ${cab}, engine Lv${engine}`).toBeGreaterThanOrEqual(o1.hailing);
+        if (inRange < o1.hailing) relaxed++;
+      }
+      // Findable: from most of the town the three choices sit within the search range.
+      expect(relaxed / cabs, `engine Lv${engine}: ${relaxed} of ${cabs} cab tiles relax the range`).toBeLessThan(0.25);
+      // ...and each of them, planned for real, is a direct ride at least `fastestSec` flat out.
+      for (const i of offered) {
+        g.rides.planFrom(i);
+        expect(g.rides.viaCount).toBe(0);
+        expect(drivenMin(g)).toBeGreaterThanOrEqual(meters);
+      }
+    }
+  });
+
+  it('every objective has a floor model, and it is ≥ 30 s (O4–O10 are checked the same way as they land)', () => {
+    for (const o of OBJECTIVES) {
+      if (o.id === 'intro') continue;
+      expect(o.floor, `${o.id} declares a floor`).toBe(true);
+      if (o.ride) expect(rideFloorSec(o.ride, floorTuning(o)), o.id).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+    }
+  });
+
   it('O2 Lost & Found: from any O1 drop-off the rule allows, the fastest run takes ≥ 30 s', () => {
     const g = makeGame();
     const r = g.objectives;
@@ -129,25 +310,34 @@ describe('30 s floors by layout (DESIGN §9 timing safety)', () => {
     const minSteps = Math.ceil((dest?.kind === 'duration' ? (dest.farFromParkMeters ?? 0) : 0) / TILE_SIZE);
     const reach = o2.steps.find((s) => s.kind === 'reachOwner');
     const reachRadius = reach?.kind === 'reachOwner' ? reach.reachRadius : 0;
-    const t = tuningAt(o2.maxLevels);
+    // O1's fare lands as O2 starts, so the cab leaves the drop-off at O1's levels; a garage stop on the way
+    // can buy up to O2's maxLevels (each upgrade at its cap, more than the money buys together).
+    const t0 = tuningAt(o1.maxLevels);
+    const tBest = affordableTunings(moneyBefore(g, 'O2'), 0);
     const kerbs: number[] = [];
     for (let i = 0; i < g.graph.size; i++) if (r.parkSteps(i) === 0) kerbs.push(i);
-    const f = g.graph.makeField();
+    const pads = padTiles(g);
     let floor = Infinity;
     let allowed = 0;
     for (const s of g.rides.spots) {
       if (r.parkSteps(s.roadIndex) < minSteps) continue;
       allowed++;
-      g.graph.distancesFrom(s.roadIndex, f);
       for (const k of kerbs) {
-        const steps = f[k] ?? UNREACHABLE;
+        const steps = g.graph.dist(s.roadIndex, k);
         if (steps === UNREACHABLE) continue;
+        let drive = driveLeg(steps, t0, true);
+        for (const pad of pads) {
+          const viaGarage =
+            driveLeg(g.graph.dist(s.roadIndex, pad), t0, true) +
+            shopTuning.openDelay +
+            Math.min(...tBest.map((t) => driveLeg(g.graph.dist(pad, k), t, true)));
+          drive = Math.min(drive, viaGarage);
+        }
         const kx = g.grid.centerX(g.graph.colOf(k));
         const kz = g.grid.centerZ(g.graph.rowOf(k));
         // The cab can stop anywhere in the kerb tile; the driver steps out ~2 m beside it.
         const walk = Math.max(0, Math.hypot(kx - px(r, 'scarfOwner'), kz - pz(r, 'scarfOwner')) - TILE_SIZE / 2 - 2 - reachRadius);
-        const total =
-          driveLeg(steps, t, true) + carTuning.exitDelay + (2 * walk) / footTuning.runSpeed + footTuning.ringFillTime + footTuning.hopInTime;
+        const total = drive + carTuning.exitDelay + (2 * walk) / footTuning.runSpeed + footTuning.ringFillTime + footTuning.hopInTime;
         floor = Math.min(floor, total);
       }
     }
@@ -155,29 +345,24 @@ describe('30 s floors by layout (DESIGN §9 timing safety)', () => {
     expect(floor).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
   });
 
-  it('O3 First Upgrade: park → gate → garage → gate at the best levels O3 allows takes ≥ 30 s', () => {
+  it('O3 First Upgrade: park → gate → garage → gate with the best cab the money (and the coupon) buys takes ≥ 30 s', () => {
     const g = makeGame();
     const r = g.objectives;
-    const o3 = obj('O3');
-    const t0 = tuningAt({ engine: 0, turbo: 0, tires: 0 });
-    // The upgraded leg: Engine at its cap and a Turbo level on top, faster than anything O3 can afford.
-    const tUp = tuningAt({ ...o3.maxLevels, turbo: o3.maxLevels.turbo + 1 });
+    const before = moneyBefore(g, 'O3');
+    // Before the coupon: whatever the money bought earlier (a garage stop in O2); after it, one more level.
+    const tStart = affordableTunings(before, 0);
+    const tUp = affordableTunings(before, 1);
     const gate = g.graph.index(g.grid.colAt(r.gateX), g.grid.rowAt(r.gateZ));
-    const f = g.graph.makeField();
-    g.graph.distancesFrom(gate, f);
     let toPark = Infinity;
-    for (let i = 0; i < g.graph.size; i++) if (r.parkSteps(i) === 0) toPark = Math.min(toPark, f[i] ?? UNREACHABLE);
+    for (let i = 0; i < g.graph.size; i++) if (r.parkSteps(i) === 0) toPark = Math.min(toPark, g.graph.dist(gate, i));
     let toPad = Infinity;
-    for (let row = 0; row < g.grid.rows; row++) {
-      for (let col = 0; col < g.grid.cols; col++) {
-        if (g.grid.rule(col, row)?.kind === 'garagePad') toPad = Math.min(toPad, f[g.graph.index(col, row)] ?? UNREACHABLE);
-      }
-    }
-    const floor =
-      driveLeg(toPark, t0, true) + driveLeg(toPad, t0, false) + shopTuning.openDelay + driveLeg(toPad, tUp, true);
+    for (const pad of padTiles(g)) toPad = Math.min(toPad, g.graph.dist(gate, pad));
+    const leg = (steps: number, ts: (typeof carTuning)[], standing: boolean): number =>
+      Math.min(...ts.map((t) => driveLeg(steps, t, standing)));
+    const floor = leg(toPark, tStart, true) + leg(toPad, tStart, false) + shopTuning.openDelay + leg(toPad, tUp, true);
     expect(floor).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
-    // And not absurdly long for a first-timer (~1.7× the fastest run, DESIGN §9 range 35–55 s).
-    expect(floor).toBeLessThan(34);
+    // And not absurdly long for a first-timer (DESIGN §9 range 35–55 s).
+    expect(floor).toBeLessThan(36);
   });
 });
 
@@ -243,6 +428,33 @@ describe('objective runner: every step has an exit (DESIGN §10)', () => {
     expect(r.log.run.rows.every((x) => x.end !== null)).toBe(true);
     // Free roam restores the normal ride settings.
     expect(g.rides.plan.hailCap).toBe(ridesTuning.maxHailing);
+  });
+
+  it('intro: driving the coin trail collects all five coins, also those past the end of the coin step', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    r.start(0);
+    runFor(g, 3);
+    g.mode = 'drive';
+    const money = g.rides.wallet.money;
+    // Along the trail, coin to coin, from the cab to the last coin (the coin step ends ~26 m before the
+    // passenger, short of the last coins: they used to be lost there).
+    const pts = [{ x: g.car.x, z: g.car.z }, ...INTRO_COINS.map((c) => ({ x: r.tileX(c.col), z: r.tileZ(c.row) }))];
+    let sawRide = false;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5);
+      for (let k = 1; k <= n; k++) {
+        g.car.teleport(a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n, Math.PI / 2);
+        g.car.stoppedTime = 0;
+        runFor(g, DT);
+        sawRide ||= r.stepData?.kind === 'ride';
+      }
+    }
+    expect(sawRide).toBe(true);
+    expect(Array.from(r.coinLive)).toEqual([0, 0, 0, 0, 0]);
+    expect(g.rides.wallet.money - money).toBe(INTRO_COINS.length * introCoinTuning.value);
   });
 
   it('O3 gate: the first pass records the speed; after the upgrade a faster pass completes it', () => {

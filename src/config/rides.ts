@@ -58,11 +58,20 @@ export const ridesTuning = {
   parSpeed: 8,
   parGrace: 4,
   /**
-   * Objective rides are sized in seconds, not metres (DESIGN §9): route length = seconds × this fraction ×
-   * the cab's effective top speed. 0.6 = the average a driver keeps with corners, launches and the stop;
-   * calibrate it with the timing logger (§11).
+   * Objective rides are sized in seconds, not metres (DESIGN §9 v1.0): the driven route is at least the
+   * objective's *fastest* seconds × the cab's effective top speed, so the 30 s floor holds at any level.
+   * Up to this fraction longer, so drop-offs vary.
    */
-  cruiseSpeedFrac: 0.6,
+  routeSlack: 0.25,
+  /** At most this many pass-through checkpoints when no single drop-off is far enough (fast cab, small town). */
+  maxVia: 3,
+  /** Checkpoints sit at least this many road tiles from each other and from the pickup (no doubling back). */
+  viaMinLegTiles: 5,
+  /**
+   * A typical first-timer's average speed as a fraction of top speed, corners, launches and stops included.
+   * Only for estimates (DESIGN §9 targets, the bot's "slow run"); calibrated from the phase 5 phone timings.
+   */
+  cruiseSpeedFrac: 0.75,
   /** The intro's 60 s guard grows the drop-off zone by this much (DESIGN §8). */
   assistDropScale: 2.2,
 

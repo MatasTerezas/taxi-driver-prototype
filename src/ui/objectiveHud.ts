@@ -33,7 +33,7 @@ export class ObjectiveHud {
   private doneName = '';
   private toastTime = 0;
   private freeRoamCard = 0;
-  /** The free-roam card waits for the last pop (the speed trap) to be read. */
+  /** The free-roam card waits for the last pop (the test-drive gate) to be read. */
   private freeRoamDelay = 0;
 
   constructor(private readonly t: typeof objectiveViewTuning) {}

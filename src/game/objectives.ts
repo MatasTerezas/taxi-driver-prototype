@@ -9,6 +9,7 @@ import {
   type Hint,
   type ObjectiveData,
   type PlaceId,
+  type RideRule,
   type StepData,
   type StepHints,
 } from '../config/objectives';
@@ -131,6 +132,7 @@ export class ObjectiveRunner {
   private readonly parkMaxZ: number;
   private readonly parkField: Int16Array;
   private assisted = false;
+  private coinsLeft = 0;
   private stepIdle = 0;
   private ridesAtStep = 0;
   private levelsAtStep = 0;
@@ -210,9 +212,12 @@ export class ObjectiveRunner {
     this.begin(Math.max(0, Math.min(index, OBJECTIVES.length)));
   }
 
-  /** Debug "Restart objectives": back to the intro with a new timing run. */
-  restart(): void {
-    this.log.newRun(new Date().toISOString());
+  /**
+   * Debug "Restart objectives" / "Reset progress": back to the intro with a new timing run whose first-input
+   * clock starts now (`nowSec` on the page clock), not at page open.
+   */
+  restart(nowSec: number): void {
+    this.log.newRun(new Date().toISOString(), nowSec);
     this.game.restartWorld();
     this.game.progress.objective = 0;
     this.begin(0);
@@ -255,10 +260,7 @@ export class ObjectiveRunner {
       this.events.nudge = true;
       this.stepIdle = 0;
     }
-    if (data.ride?.dest.kind === 'duration') {
-      // Sized for the cab as it is now (DESIGN §9): a faster cab gets a longer route, same seconds.
-      g.rides.plan.destMeters = data.ride.dest.seconds * ridesTuning.cruiseSpeedFrac * g.carTuning.maxSpeed;
-    }
+    if (data.ride) this.sizeRide(data.ride);
 
     const assistAt = data.assistAt ?? objectiveTiming.assistSec;
     if (data.assist && !this.assisted && this.time >= assistAt) {
@@ -274,6 +276,9 @@ export class ObjectiveRunner {
     }
 
     this.stepOwner(dt);
+    // Coins stay collectable after the coin step ends: it ends ~26 m short of the passenger, and the trail's
+    // last coins sit inside that radius, so collecting only during the step lost them (phase 6 fix).
+    if (this.coinsLeft > 0 && g.mode === 'drive') this.collectCoins();
     const s = data.steps[this.stepIndex];
     // The scripted passenger never leaves for good (a wander far away lets them time out): bring them back,
     // until their ride is delivered.
@@ -285,6 +290,18 @@ export class ObjectiveRunner {
     if (s && this.stepDone(s)) this.advance();
     this.refreshHint();
     this.refreshMarkers();
+  }
+
+  /**
+   * Sizes the search and the route for the cab as it is now (DESIGN §9 v1.0): seconds at the effective top
+   * speed, so an upgrade bought mid-objective lengthens the trip instead of shortening the objective.
+   */
+  private sizeRide(ride: RideRule): void {
+    const plan = this.game.rides.plan;
+    const v = this.game.carTuning.maxSpeed;
+    if (ride.dest.kind === 'duration') plan.destMeters = ride.dest.fastestSec * v;
+    plan.pickupRoadMin = ride.pickupSec ? ride.pickupSec[0] * v : 0;
+    plan.pickupRoadMax = ride.pickupSec ? ride.pickupSec[1] * v : 0;
   }
 
   // --- Sequence ---
@@ -300,6 +317,7 @@ export class ObjectiveRunner {
     this.owner.happy = false;
     this.gateBest = 0;
     this.coinLive.fill(0);
+    this.coinsLeft = 0;
     const d = this.data;
     const plan = g.rides.plan;
     if (!d) {
@@ -322,23 +340,28 @@ export class ObjectiveRunner {
         plan.destKind = 'spot';
         plan.destSpot = g.rides.nearestSpot(this.placeX(ride.dest.place), this.placeZ(ride.dest.place));
         plan.avoidField = null;
+        plan.directOnly = false;
       } else {
         plan.destKind = 'meters';
-        plan.destMeters = ride.dest.seconds * ridesTuning.cruiseSpeedFrac * g.carTuning.maxSpeed;
+        plan.directOnly = ride.dest.direct ?? false;
         const far = ride.dest.farFromParkMeters ?? 0;
         plan.avoidField = far > 0 ? this.parkField : null;
         plan.avoidMinSteps = Math.ceil(far / g.grid.tileSize);
       }
+      this.sizeRide(ride);
       if (ride.spawnAt && g.rides.phase === 'search') {
         g.rides.spawnAt(g.rides.nearestSpot(this.placeX(ride.spawnAt), this.placeZ(ride.spawnAt)));
       }
     } else {
       plan.destKind = 'range';
       plan.avoidField = null;
+      plan.directOnly = false;
+      plan.pickupRoadMin = plan.pickupRoadMax = 0;
       if (d.hailing === 0) g.rides.clearHailing();
     }
     if (d.id === 'intro') {
       for (let i = 0; i < this.coinLive.length; i++) this.coinLive[i] = 1;
+      this.coinsLeft = this.coinLive.length;
     }
     if (d.steps.some((s) => s.kind === 'reachOwner')) {
       const o = this.owner;
@@ -405,7 +428,6 @@ export class ObjectiveRunner {
       case 'enterCab':
         return driving;
       case 'coins': {
-        if (driving) this.collectCoins();
         const r = g.rides.phase !== 'search';
         return r || (driving && this.dist2(c.x, c.z, this.placeX(s.untilNear), this.placeZ(s.untilNear)) <= s.nearRadius ** 2);
       }
@@ -432,6 +454,7 @@ export class ObjectiveRunner {
       if (!this.coinLive[i]) continue;
       if (this.dist2(c.x, c.z, this.coinX[i] ?? 0, this.coinZ[i] ?? 0) > r2) continue;
       this.coinLive[i] = 0;
+      this.coinsLeft--;
       this.pay(introCoinTuning.value);
     }
   }

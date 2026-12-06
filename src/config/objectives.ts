@@ -39,10 +39,12 @@ export const PLACES = {
    */
   scarfOwner: { col: 4, row: 4 },
   /**
-   * O3 speed trap: across the long north–south street at col 22, mid-block below the row-10 crossing. Park →
-   * trap → garage → trap is ~30 s at the fastest (objectives.test.ts locks it), ~50 s for a first-timer.
+   * O3 test-drive gate (was "speed trap"): across the east edge road, mid-block between the row-4 and row-7
+   * crossings, at the end of a 110 m straight north from the garage. Park → gate → garage → gate takes
+   * ≥ 30 s even with the best cab the money and the coupon can buy by then (objectives.test.ts, phase 6;
+   * it was at col 22, row 11, too close once a garage stop in O2 counts).
    */
-  speedGate: { col: 22, row: 11 },
+  speedGate: { col: 25, row: 5.5 },
 } as const;
 
 export type PlaceId = keyof typeof PLACES;
@@ -83,16 +85,24 @@ export interface StepHints {
   drive?: Hint;
 }
 
-/** How the ride picks its destination (B3, DESIGN §9 "ride length vs upgrade level"). */
+/** How the ride picks its destination (DESIGN §9 "ride sizing"). */
 export type DestRule =
   /** A fixed place (intro). */
   | { kind: 'place'; place: PlaceId }
   /**
-   * A route that takes about `seconds` at the cab's *current* cruise speed (`cruiseSpeedFrac` × effective
-   * top speed), so a faster cab gets a longer trip and the objective keeps its length. `farFromPark` keeps
-   * the drop-off at least this far by road from the park (O2's 30 s floor starts there).
+   * A route sized in seconds at the cab's *current* top speed (v1.0): the driven route is at least
+   * `fastestSec` × top speed (up to `routeSlack` longer), so even a flat-out run at any upgrade level takes
+   * `fastestSec` and the objective keeps its length. Checkpoints fill in when no single drop-off is that far,
+   * unless `direct`. `farFromParkMeters` keeps the drop-off this far by road from the park (O2's floor).
    */
-  | { kind: 'duration'; seconds: number; farFromParkMeters?: number };
+  | {
+      kind: 'duration';
+      fastestSec: number;
+      direct?: boolean;
+      farFromParkMeters?: number;
+      /** Drop-offs in one ride (carpool: 2, any order); `fastestSec` covers the shorter order. Default 1. */
+      stops?: number;
+    };
 
 export interface RideRule {
   /** Passenger look/type. Only "regular" exists so far; O4+ add types. */
@@ -100,7 +110,11 @@ export interface RideRule {
   tipRule: TipRuleId;
   /** Scripted pickup spot (intro). Without it, the free-roam hailing pool is the search. */
   spawnAt?: PlaceId;
-  /** Hailing passengers spawn this far from the cab, m. */
+  /**
+   * Hailing passengers spawn [min, max] seconds away by road at the cab's current top speed (the search is
+   * sized like the ride). Without it they spawn `spawnMin`–`spawnMax` m away in a straight line.
+   */
+  pickupSec?: readonly [number, number];
   spawnMin: number;
   spawnMax: number;
   dest: DestRule;
@@ -152,6 +166,10 @@ export interface ObjectiveData {
   maxLevels: Record<UpgradeId, number>;
   /** Shown once as a toast when the objective starts. */
   startToast: string | null;
+  /** Paid into the wallet when the objective completes, $ (DESIGN §7: counts toward the price pacing). */
+  bonus?: number;
+  /** Most paid rides the objective can contain (pacing bound); default 1 when it has a ride. */
+  ridesMax?: number;
   steps: readonly StepData[];
 }
 
@@ -165,7 +183,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     name: 'Welcome',
     teaches: 'Joystick, enter the cab (R1), stop to pick up, route, drop-off, cash and tips (R2)',
     targetSec: 45,
-    rangeSec: [30, 60],
+    // Brief: first input ≤ 15 s, whole intro ≤ 60 s. No floor: a quick intro is a good intro.
+    rangeSec: [0, 60],
     // DESIGN §8 60 s guard: from ~45 s a stalled beat gets help; there is no forced end (idle is logged).
     assist: 'introHelp',
     assistAt: 45,
@@ -205,16 +224,20 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     assist: 'passengerNear',
     assistAt: null,
     end: 'dropHere',
-    floor: false,
+    floor: true,
     hailing: 3,
     ride: {
       passenger: 'regular',
       tipRule: 'regular',
-      spawnMin: 30,
-      spawnMax: 90,
-      // ~20 s at today's cruise speed, ending in the harbour quarter, across town from the park (O2's floor).
-      dest: { kind: 'duration', seconds: 20, farFromParkMeters: 310 },
+      // Searching is the lesson (edge arrows, three choices), so the fares wait a real drive away. With the
+      // ride below, every choice takes ≥ 30 s flat out (objectives.test.ts), ~40 s for a first-timer.
+      pickupSec: [9, 16],
+      spawnMin: 0,
+      spawnMax: 0,
+      // No checkpoints in the first open ride; it ends in the harbour quarter, across town from the park.
+      dest: { kind: 'duration', fastestSec: 20, direct: true, farFromParkMeters: 330 },
     },
+    // The intro pays ~$21 and Lv1 costs $25 (objectives.test.ts locks it): O1 is driven at Lv0.
     maxLevels: LV0,
     startToast: null,
     steps: [
@@ -241,8 +264,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 0,
     ride: null,
-    // Money at the O1 drop-off can't buy a level yet (~$40 lands as O2 starts; the garage detour is slower).
-    maxLevels: LV0,
+    // O1's fare lands as O2 starts (≤ ~$57 in all): a garage stop on the way could buy Engine Lv2.
+    maxLevels: { engine: 2, turbo: 2, tires: 2 },
     startToast: '\u{1F9E3} A scarf was left behind!',
     steps: [
       {
@@ -263,7 +286,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
   {
     id: 'O3',
     name: 'First Upgrade',
-    teaches: 'Spending: drive to the garage, buy an upgrade, feel the difference at the speed gate',
+    teaches: 'Spending: drive to the garage, buy an upgrade, feel the difference at the test-drive gate',
     targetSec: 45,
     rangeSec: [35, 55],
     assist: 'highlightShop',
@@ -272,11 +295,12 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 0,
     ride: null,
-    // ~$55 by now buys Engine Lv1 with money, plus the coupon's free level: Engine Lv2 at most.
-    maxLevels: { engine: 2, turbo: 0, tires: 0 },
-    startToast: '\u{1F4F8} Speed trap ahead!',
+    // ≤ ~$72 by now plus the coupon's free level: Lv3 of any one upgrade at most (objectives.test.ts).
+    maxLevels: { engine: 3, turbo: 3, tires: 3 },
+    // "Speed trap" read like police and a fine to a casual audience (phase 6): it's a friendly test drive.
+    startToast: '\u{1F3C1} Time for a test drive!',
     steps: [
-      { kind: 'gate', record: true, beatFrac: 0, hints: { drive: { icon: '\u{1F4F8}', text: 'Through the speed trap' }, foot: backToCab } },
+      { kind: 'gate', record: true, beatFrac: 0, hints: { drive: { icon: '\u{1F3C1}', text: 'Through the test gate' }, foot: backToCab } },
       { kind: 'buy', coupon: true, fallback: 'engine', hints: { drive: { icon: '\u{1F381}', text: 'Free upgrade!' }, foot: backToCab } },
       { kind: 'gate', record: false, beatFrac: 0.8, hints: { drive: { icon: '\u{1F3C1}', text: 'Beat {best} km/h' }, foot: backToCab } },
     ],

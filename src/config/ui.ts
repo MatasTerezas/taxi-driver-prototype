@@ -50,6 +50,9 @@ export const objectiveViewTuning = {
   /** Coin spin, rad/s, and bob height, m. */
   coinSpin: 4,
   coinBob: 0.18,
+  /** Coin radius as a fraction of the pickup radius, and its gap above the road at the bob's low point, m. */
+  coinSizeFrac: 0.42,
+  coinClearance: 0.25,
   /** Speed-trap posts sit this far outside the gate's half width, m; bar height, m. */
   gatePostOut: 0.4,
   gateHeight: 4.2,

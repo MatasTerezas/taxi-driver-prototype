@@ -73,10 +73,19 @@ export interface RidePlan {
   /** New hailing passengers spawn this far from the cab, m. */
   spawnMin: number;
   spawnMax: number;
-  /** 'range' = free-roam ride lengths; 'spot' = a fixed drop-off; 'meters' = a route about this long. */
+  /**
+   * 'range' = free-roam ride lengths; 'spot' = a fixed drop-off; 'meters' = a route at least `destMeters`
+   * long to drive (up to `routeSlack` longer), through checkpoints when no single drop-off is that far
+   * (DESIGN §9 ride sizing: the objectives' 30 s floors hold at any upgrade level).
+   */
   destKind: 'range' | 'spot' | 'meters';
   destSpot: number;
   destMeters: number;
+  /** 'meters' without checkpoints: only pickups with a long-enough direct route spawn (O1 keeps the loop plain). */
+  directOnly: boolean;
+  /** Hailing passengers spawn this far from the cab by road, m; 0 = the straight-line spawnMin/spawnMax. */
+  pickupRoadMin: number;
+  pickupRoadMax: number;
   /** With 'meters': prefer drop-offs at least `avoidMinSteps` road tiles from this field's zero (e.g. the park). */
   avoidField: Int16Array | null;
   avoidMinSteps: number;
@@ -87,6 +96,8 @@ export interface RidePlan {
 /** One-shot events since the last `consumeEvents()`, for audio, HUD and particles. */
 export interface RideEvents {
   boardStart: boolean;
+  /** A route checkpoint was passed this frame. */
+  viaPassed: boolean;
   boarded: boolean;
   boardCancelled: boolean;
   /** Payout this frame, $ (0 = none). */
@@ -100,6 +111,7 @@ export class RideSystem {
   readonly passengers: Passenger[] = [];
   readonly events: RideEvents = {
     boardStart: false,
+    viaPassed: false,
     boarded: false,
     boardCancelled: false,
     paidFare: 0,
@@ -112,7 +124,12 @@ export class RideSystem {
   current = -1;
   /** Destination spot index while riding, -1 if none. */
   dest = -1;
+  /** Length of the whole ride (checkpoints included) by road, m: fare and par time follow it. */
   routeMeters = 0;
+  /** Checkpoints (road tile indices) the ride passes before its drop-off, in order; `viaIndex` = next one. */
+  readonly via: Int32Array;
+  viaCount = 0;
+  viaIndex = 0;
   readonly tip: TipState = { fare: 0, parTime: 0, elapsed: 0, driverAboard: true, tip: 0 };
   /** Tip rule for the next ride; objectives swap it (DESIGN §9). */
   tipRule: TipRuleId = DEFAULT_TIP_RULE;
@@ -142,6 +159,7 @@ export class RideSystem {
     readonly wallet: Wallet = { money: 0, ridesDone: 0 },
   ) {
     for (let i = 0; i < t.passengerPool; i++) this.passengers.push(new Passenger());
+    this.via = new Int32Array(t.maxVia);
     this.plan = {
       hailCap: 0,
       spawnMin: 0,
@@ -149,6 +167,9 @@ export class RideSystem {
       destKind: 'range',
       destSpot: -1,
       destMeters: 0,
+      directOnly: false,
+      pickupRoadMin: 0,
+      pickupRoadMax: 0,
       avoidField: null,
       avoidMinSteps: 0,
       dropScale: 1,
@@ -169,6 +190,11 @@ export class RideSystem {
     return this.dest >= 0 ? this.spots[this.dest] : undefined;
   }
 
+  /** The checkpoint the ride heads for now, as a road tile index, or -1 (none left: the drop-off is next). */
+  get nextVia(): number {
+    return this.phase === 'riding' && this.viaIndex < this.viaCount ? (this.via[this.viaIndex] ?? -1) : -1;
+  }
+
   /** Free-roam defaults (DESIGN §7, §10). */
   resetPlan(): void {
     const p = this.plan;
@@ -179,6 +205,9 @@ export class RideSystem {
     p.destKind = 'range';
     p.destSpot = -1;
     p.destMeters = 0;
+    p.directOnly = false;
+    p.pickupRoadMin = 0;
+    p.pickupRoadMax = 0;
     p.avoidField = null;
     p.avoidMinSteps = 0;
     p.dropScale = 1;
@@ -192,7 +221,7 @@ export class RideSystem {
 
   consumeEvents(): void {
     const e = this.events;
-    e.boardStart = e.boarded = e.boardCancelled = false;
+    e.boardStart = e.boarded = e.boardCancelled = e.viaPassed = false;
     e.paidFare = e.paidTip = 0;
   }
 
@@ -204,7 +233,12 @@ export class RideSystem {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = t.spawnInterval;
-      if (this.hailingCount < this.plan.hailCap) this.spawn(cab, this.plan.spawnMin, this.plan.spawnMax);
+      const plan = this.plan;
+      if (this.hailingCount < plan.hailCap) {
+        // Objectives size the search by road (DESIGN §9); free roam by straight-line distance.
+        const byRoad = plan.pickupRoadMax > 0;
+        this.spawn(cab, byRoad ? plan.pickupRoadMin : plan.spawnMin, byRoad ? plan.pickupRoadMax : plan.spawnMax, byRoad);
+      }
     }
 
     for (const p of this.passengers) {
@@ -238,16 +272,38 @@ export class RideSystem {
       s.elapsed += dt;
       s.driverAboard = driving;
       tipStrategy(this.activeRule).update(s, dt);
+      if (this.viaIndex < this.viaCount) {
+        // Checkpoints are driven through, not stopped at: entering the tile counts.
+        if (this.cabTile === this.via[this.viaIndex]) {
+          this.viaIndex++;
+          this.events.viaPassed = true;
+          this.aimRoute();
+        }
+        this.refreshRoute();
+        return;
+      }
       const d = this.destSpot;
       if (d && stopped && (cab.x - d.zoneX) ** 2 + (cab.z - d.zoneZ) ** 2 <= this.dropRadius ** 2) this.dropOff(cab);
       else this.refreshRoute();
     }
   }
 
+  /**
+   * Plans a ride from a pickup spot exactly as boarding would: sets `dest`, the checkpoints and
+   * `routeMeters`, and returns the drop-off spot. For the floor tests (DESIGN §9); the ride doesn't start.
+   */
+  planFrom(spot: number): number {
+    this.viaCount = 0;
+    this.viaIndex = 0;
+    const s = this.spots[spot];
+    this.dest = this.pickDestination(s ? s.roadIndex : this.cabTile, spot);
+    return this.dest;
+  }
+
   /** Debug: spawn a passenger close to the cab now (ignores the timer and the cap; needs a free slot). */
   spawnNow(cab: CabState): boolean {
     this.trackCab(cab);
-    return this.spawn(cab, 12, 45);
+    return this.spawn(cab, 12, 45, false);
   }
 
   /** Scripted spawn at a given curb spot (intro). False if the spot is unknown or no slot is free. */
@@ -307,6 +363,7 @@ export class RideSystem {
     this.phase = 'search';
     this.current = -1;
     this.dest = -1;
+    this.viaCount = this.viaIndex = 0;
     this.routeCount = 0;
     this.routeVersion++;
     this.spawnTimer = 0;
@@ -437,6 +494,8 @@ export class RideSystem {
     p.timer = 0;
     p.walking = false;
     const from = this.spots[p.spot];
+    this.viaCount = 0;
+    this.viaIndex = 0;
     this.dest = this.pickDestination(from ? from.roadIndex : this.cabTile, p.spot);
     const d = this.destSpot;
     if (!d) {
@@ -446,7 +505,7 @@ export class RideSystem {
       this.current = -1;
       return;
     }
-    this.graph.distancesFrom(d.roadIndex, this.routeField);
+    this.aimRoute();
     this.activeRule = this.tipRule;
     const s = this.tip;
     s.fare = computeFare(this.routeMeters, this.t);
@@ -458,6 +517,13 @@ export class RideSystem {
     this.routeFrom = -1;
     this.refreshRoute();
     this.events.boarded = true;
+  }
+
+  /** Points route guidance at the next checkpoint, or at the drop-off once they're all passed. */
+  private aimRoute(): void {
+    const target = this.viaIndex < this.viaCount ? (this.via[this.viaIndex] ?? -1) : (this.destSpot?.roadIndex ?? -1);
+    this.graph.distancesFrom(target, this.routeField);
+    this.routeFrom = -1;
   }
 
   private dropOff(cab: CabState): void {
@@ -483,6 +549,7 @@ export class RideSystem {
     this.phase = 'search';
     this.current = -1;
     this.dest = -1;
+    this.viaCount = this.viaIndex = 0;
     this.routeCount = 0;
     this.routeVersion++;
   }
@@ -494,7 +561,7 @@ export class RideSystem {
    * from it (straight line), spaced from other passengers and the destination. Relaxes the max distance
    * if nothing fits. Returns false if there is no free slot or no spot.
    */
-  private spawn(cab: CabState, minD: number, maxD: number): boolean {
+  private spawn(cab: CabState, minD: number, maxD: number, byRoad: boolean): boolean {
     let p: Passenger | undefined;
     for (const q of this.passengers) {
       if (q.state === 'inactive') {
@@ -504,9 +571,9 @@ export class RideSystem {
     }
     if (!p || this.cabTile < 0) return false;
     this.graph.distancesFrom(this.cabTile, this.scratch);
-    let pick = this.sampleSpawn(cab, minD, maxD);
-    if (pick < 0) pick = this.sampleSpawn(cab, minD, Infinity);
-    if (pick < 0) pick = this.sampleSpawn(cab, 0, Infinity);
+    let pick = this.sampleSpawn(cab, minD, maxD, byRoad);
+    if (pick < 0) pick = this.sampleSpawn(cab, minD, Infinity, byRoad);
+    if (pick < 0) pick = this.sampleSpawn(cab, 0, Infinity, byRoad);
     if (!this.spots[pick]) return false;
     this.place(p, pick);
     return true;
@@ -527,18 +594,33 @@ export class RideSystem {
     p.look = this.rng();
   }
 
-  private sampleSpawn(cab: CabState, minD: number, maxD: number): number {
+  /**
+   * `byRoad`: the bounds are road metres from the cab (objectives size the search, DESIGN §9), and with a
+   * `directOnly` plan the spot must have a long-enough direct ride (the last relaxation, min 0, drops that).
+   */
+  private sampleSpawn(cab: CabState, minD: number, maxD: number, byRoad: boolean): number {
     const minD2 = minD * minD;
     const maxD2 = maxD * maxD;
     const space2 = this.t.spawnSpacing ** 2;
     const dest = this.destSpot;
+    const plan = this.plan;
+    const tile = this.graph.grid.tileSize;
+    const direct = plan.destKind === 'meters' && plan.directOnly ? this.legSteps(plan.destMeters) + 1 : 0;
+    const anyFar = direct > 0 && this.anyFar;
     let seen = 0;
     let pick = -1;
     for (let i = 0; i < this.spots.length; i++) {
       const s = this.spots[i];
-      if (!s || (this.scratch[s.roadIndex] ?? UNREACHABLE) === UNREACHABLE) continue;
-      const d2 = (s.x - cab.x) ** 2 + (s.z - cab.z) ** 2;
-      if (d2 < minD2 || d2 > maxD2) continue;
+      const steps = s ? (this.scratch[s.roadIndex] ?? UNREACHABLE) : UNREACHABLE;
+      if (!s || steps === UNREACHABLE) continue;
+      if (byRoad) {
+        const m = steps * tile;
+        if (m < minD || m > maxD) continue;
+      } else {
+        const d2 = (s.x - cab.x) ** 2 + (s.z - cab.z) ** 2;
+        if (d2 < minD2 || d2 > maxD2) continue;
+      }
+      if (direct > 0 && minD > 0 && this.reach(s.roadIndex, i, anyFar) < direct) continue;
       if (dest && (s.x - dest.x) ** 2 + (s.z - dest.z) ** 2 < space2) continue;
       if (this.crowded(s, space2)) continue;
       seen++;
@@ -565,12 +647,143 @@ export class RideSystem {
       const s = this.spots[plan.destSpot];
       if (s && plan.destSpot !== fromSpot && (this.scratch[s.roadIndex] ?? UNREACHABLE) !== UNREACHABLE) pick = plan.destSpot;
     } else if (plan.destKind === 'meters') {
-      pick = this.pickByLength(fromSpot, plan.destMeters, space2);
+      pick = this.pickByLength(fromRoad, fromSpot, plan.destMeters, space2);
+      if (pick >= 0) return pick;
     }
     if (pick < 0) pick = this.pickInRange(fromSpot, space2);
     const s = this.spots[pick];
     this.routeMeters = s ? (this.scratch[s.roadIndex] ?? 0) * tile : 0;
     return pick;
+  }
+
+  /** Road tiles a leg needs so the driven distance is at least `meters` (the cab may stop anywhere in the end tile). */
+  private legSteps(meters: number): number {
+    return Math.ceil(meters / this.graph.grid.tileSize);
+  }
+
+  /** A drop-off spot may be used: not the pickup, and away from the plan's avoid field when possible. */
+  private dropAllowed(s: CurbSpot, i: number, fromSpot: number, anyFar: boolean): boolean {
+    const plan = this.plan;
+    if (i === fromSpot) return false;
+    if (anyFar && plan.avoidField && (plan.avoidField[s.roadIndex] ?? 0) < plan.avoidMinSteps) return false;
+    return true;
+  }
+
+  /** Longest direct road distance, in steps, from a road tile to an allowed drop-off (-1 if none). */
+  private reach(fromRoad: number, fromSpot: number, anyFar: boolean): number {
+    let best = -1;
+    for (let i = 0; i < this.spots.length; i++) {
+      const s = this.spots[i];
+      if (!s || !this.dropAllowed(s, i, fromSpot, anyFar)) continue;
+      best = Math.max(best, this.graph.dist(fromRoad, s.roadIndex));
+    }
+    return best;
+  }
+
+  /** Some spot is far enough from the avoid field (else the rule is dropped rather than leave no drop-off). */
+  private get anyFar(): boolean {
+    const plan = this.plan;
+    if (!plan.avoidField) return false;
+    for (const s of this.spots) if ((plan.avoidField[s.roadIndex] ?? 0) >= plan.avoidMinSteps) return true;
+    return false;
+  }
+
+  /**
+   * 'meters' plans (DESIGN §9): a drop-off whose route is at least `meters` to drive and at most `routeSlack`
+   * longer. With n legs (checkpoints + 1) the road route must be ≥ the driven length + n tiles, because the
+   * cab counts a checkpoint on entering its tile and may stop anywhere in the end tile. When no single
+   * drop-off is far enough (a fast cab in a small town), checkpoints are added: each a road tile far from the
+   * previous points from which the rest of the length can still be found. Falls back to the farthest spot.
+   */
+  private pickByLength(fromRoad: number, fromSpot: number, meters: number, space2: number): number {
+    const t = this.t;
+    const tile = this.graph.grid.tileSize;
+    const need = this.legSteps(meters);
+    const anyFar = this.anyFar;
+    let cur = fromRoad;
+    let used = 0;
+    for (let legs = 1; legs <= t.maxVia + 1; legs++) {
+      const lo = need + legs - used;
+      const hi = Math.ceil((need + legs) * (1 + t.routeSlack)) - used;
+      const pick = this.spotAtSteps(cur, fromSpot, lo, hi, space2, anyFar);
+      if (pick >= 0) {
+        this.routeMeters = (used + this.graph.dist(cur, this.spots[pick]?.roadIndex ?? -1)) * tile;
+        return pick;
+      }
+      if (legs > t.maxVia || this.plan.directOnly) break;
+      const v = this.pickVia(cur, fromRoad, lo, fromSpot, anyFar);
+      if (v < 0) break;
+      used += this.graph.dist(cur, v);
+      cur = v;
+      this.via[this.viaCount++] = v;
+    }
+    // Nothing fits (cannot happen at the tested levels): the longest drive available from here.
+    let far = -1;
+    let farD = -1;
+    for (let i = 0; i < this.spots.length; i++) {
+      const s = this.spots[i];
+      if (!s || !this.dropAllowed(s, i, fromSpot, anyFar)) continue;
+      const d = this.graph.dist(cur, s.roadIndex);
+      if (d > farD) {
+        farD = d;
+        far = i;
+      }
+    }
+    if (far < 0) {
+      this.viaCount = 0;
+      return -1;
+    }
+    this.routeMeters = (used + farD) * tile;
+    return far;
+  }
+
+  /** A random allowed, uncrowded drop-off between lo and hi road steps from `from`, or -1. */
+  private spotAtSteps(from: number, fromSpot: number, lo: number, hi: number, space2: number, anyFar: boolean): number {
+    let seen = 0;
+    let pick = -1;
+    for (let i = 0; i < this.spots.length; i++) {
+      const s = this.spots[i];
+      if (!s || !this.dropAllowed(s, i, fromSpot, anyFar) || this.crowded(s, space2)) continue;
+      const d = this.graph.dist(from, s.roadIndex);
+      if (d < lo || d > hi) continue;
+      seen++;
+      if (this.rng() * seen < 1) pick = i;
+    }
+    return pick;
+  }
+
+  /**
+   * A checkpoint after `cur`: a road tile at least `viaMinLegTiles` from every point of the route so far
+   * (no doubling back over the same corner), from which a drop-off can still close the remaining length.
+   * Random among those; otherwise the one that gets furthest.
+   */
+  private pickVia(cur: number, start: number, remaining: number, fromSpot: number, anyFar: boolean): number {
+    const g = this.graph;
+    const minLeg = this.t.viaMinLegTiles;
+    let seen = 0;
+    let pick = -1;
+    let best = -1;
+    let bestScore = -1;
+    for (let v = 0; v < g.size; v++) {
+      if (!g.isDrivable(v) || this.graph.grid.rule(g.colOf(v), g.rowOf(v))?.kind === 'garagePad') continue;
+      const dv = g.dist(cur, v);
+      if (dv < minLeg || dv >= remaining) continue;
+      if (g.dist(start, v) < minLeg) continue;
+      let clash = false;
+      for (let k = 0; k < this.viaCount; k++) if (g.dist(this.via[k] ?? -1, v) < minLeg) clash = true;
+      if (clash) continue;
+      // +1: the next leg is one more leg (see pickByLength).
+      const rest = remaining - dv + 1;
+      const r = this.reach(v, fromSpot, anyFar);
+      if (r >= rest) {
+        seen++;
+        if (this.rng() * seen < 1) pick = v;
+      } else if (dv + r > bestScore) {
+        bestScore = dv + r;
+        best = v;
+      }
+    }
+    return pick >= 0 ? pick : best;
   }
 
   private pickInRange(fromSpot: number, space2: number): number {
@@ -597,40 +810,6 @@ export class RideSystem {
       if (this.rng() * seen < 1) pick = i;
     }
     return pick < 0 ? far : pick;
-  }
-
-  private pickByLength(fromSpot: number, meters: number, space2: number): number {
-    const plan = this.plan;
-    const tile = this.graph.grid.tileSize;
-    const avoid = plan.avoidField;
-    const farEnough = (s: CurbSpot): boolean => !avoid || (avoid[s.roadIndex] ?? 0) >= plan.avoidMinSteps;
-    let anyFar = false;
-    for (let i = 0; i < this.spots.length; i++) {
-      const s = this.spots[i];
-      if (s && i !== fromSpot && (this.scratch[s.roadIndex] ?? UNREACHABLE) !== UNREACHABLE && farEnough(s)) {
-        anyFar = true;
-        break;
-      }
-    }
-    let seen = 0;
-    let pick = -1;
-    let best = -1;
-    let bestErr = Infinity;
-    for (let i = 0; i < this.spots.length; i++) {
-      const s = this.spots[i];
-      if (!s || i === fromSpot) continue;
-      const steps = this.scratch[s.roadIndex] ?? UNREACHABLE;
-      if (steps === UNREACHABLE || (anyFar && !farEnough(s)) || this.crowded(s, space2)) continue;
-      const err = Math.abs(steps * tile - meters);
-      if (err < bestErr) {
-        bestErr = err;
-        best = i;
-      }
-      if (err > meters * 0.2) continue;
-      seen++;
-      if (this.rng() * seen < 1) pick = i;
-    }
-    return pick < 0 ? best : pick;
   }
 
   /** A hailing, boarding or leaving passenger stands within the spacing of this spot. */
