@@ -164,7 +164,8 @@ export class TimingLog {
     const from = this.run.originSec > 0 ? 'the intro restart' : 'page open';
     const lines = [
       `Run ${this.run.startedAt || '(undated)'}: first input ${this.run.firstInputSec === null ? 'n/a' : `${f(this.run.firstInputSec)} s`} after ${from}` +
-        ` (input unlocked at ${this.run.unlockSec === null ? 'n/a' : `${f(this.run.unlockSec)} s`}); total ${f(this.total)} s active.`,
+        ` (input unlocked at ${this.run.unlockSec === null ? 'n/a' : `${f(this.run.unlockSec)} s`}); total ${f(this.total)} s active` +
+        ` (${clock(this.total)}; brief: 10–15 min).`,
       '',
       '| Segment | Target (range) | Active s | Paused s | Idle s | Assist | 90 s end | Skipped | In range |',
       '|---|---|---|---|---|---|---|---|---|',
@@ -176,10 +177,26 @@ export class TimingLog {
           `${r.assist ? 'yes' : '-'} | ${r.graceful ? 'yes' : '-'} | ${r.skipped ? 'SKIPPED' : '-'} | ${done ? (TimingLog.inRange(r) ? 'yes' : '**NO**') : '-'} |`,
       );
     }
+    // Totals (phase 6): the whole shift against the targets, and how many segments landed in range.
+    const rows = this.run.rows;
+    const finished = rows.filter((r) => r.end !== null);
+    const sum = (k: 'target' | 'active' | 'paused' | 'idle'): number => rows.reduce((s, r) => s + r[k], 0);
+    const count = (p: (r: TimingRow) => boolean): number => rows.filter(p).length;
+    lines.push(
+      `| **Total** (${finished.length}/${rows.length} done) | ${sum('target')} (${clock(sum('target'))}) | ${f(sum('active'))} (${clock(sum('active'))}) | ` +
+        `${f(sum('paused'))} | ${f(sum('idle'))} | ${count((r) => r.assist)} | ${count((r) => r.graceful)} | ${count((r) => r.skipped)} | ` +
+        `${count((r) => TimingLog.inRange(r))}/${finished.length} |`,
+    );
     return lines.join('\n');
   }
 
   toJson(): string {
     return JSON.stringify(this.run, null, 2);
   }
+}
+
+/** Seconds as m:ss. */
+function clock(sec: number): string {
+  const s = Math.round(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }

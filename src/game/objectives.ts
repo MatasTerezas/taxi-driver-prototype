@@ -389,7 +389,9 @@ export class ObjectiveRunner {
     plan.stops = 1;
     plan.nearField = null;
     plan.kind = 'regular';
-    if (d.hailing === 0) g.rides.clearHailing();
+    // Last objective's hailing passengers go: their look, pickup distance (the 30 s floor) and carpool
+    // grouping belong to the old objective; the new one spawns its own.
+    if (d.hailing === 0 || d.ride) g.rides.clearHailing();
     const ride = d.ride;
     if (ride) {
       g.rides.tipRule = ride.tipRule;
@@ -491,7 +493,7 @@ export class ObjectiveRunner {
     const w = this.game.rides.wallet;
     const sec = Math.round(this.log.total);
     const time = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-    return ['\u{1F305} Shift complete!', `Earned $${w.earned}`, `${w.ridesDone} rides · $${w.tips} in tips`, `Shift time ${time}`];
+    return ['\u{1F305} Shift complete!', `Earned $${w.earned}`, `${w.ridesDone} ${w.ridesDone === 1 ? 'ride' : 'rides'} · $${w.tips} in tips`, `Shift time ${time}`];
   }
 
   private next(): void {
@@ -753,7 +755,8 @@ export class ObjectiveRunner {
       case null:
         break;
     }
-    this.complete(true);
+    // O8's buzzer is its normal end, not a rescue: only the others count as graceful 90 s ends.
+    this.complete(d.end !== 'buzzer');
   }
 
   private rewardOf(d: ObjectiveData): number {

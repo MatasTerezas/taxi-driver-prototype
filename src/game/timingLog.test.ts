@@ -45,6 +45,10 @@ describe('timing logger (DESIGN §11)', () => {
     expect(md).toContain('**NO**');
     expect(md).toContain('SKIPPED');
     expect(TimingLog.inRange(log.run.rows[2]!)).toBe(true);
+    // Totals row: whole-shift time as m:ss and segments in range.
+    expect(md).toContain('| **Total** (3/3 done) | 130 (2:10) | 105.0 (1:45) |');
+    expect(md).toContain('| 1/3 |');
+    expect(md).toContain('brief: 10–15 min');
     expect(TimingLog.inRange(log.run.rows[1]!)).toBe(false);
   });
 

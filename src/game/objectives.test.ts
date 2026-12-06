@@ -508,6 +508,21 @@ describe('objective runner: every step has an exit (DESIGN §10)', () => {
 });
 
 describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data says', () => {
+  it("a new objective doesn't inherit the last one's hailing passengers", () => {
+    const g = makeGame();
+    const r = g.objectives;
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O4'));
+    g.mode = 'drive';
+    runFor(g, 8);
+    expect(g.rides.passengers.some((p) => p.state === 'hailing' && p.kind === 'hurry')).toBe(true);
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O9'));
+    expect(g.rides.passengers.some((p) => p.state === 'hailing')).toBe(false);
+    runFor(g, 15);
+    const hailing = g.rides.passengers.filter((p) => p.state === 'hailing');
+    expect(hailing.length).toBeGreaterThan(0);
+    for (const p of hailing) expect([p.kind, p.group]).toEqual(['friends', 2]);
+  });
+
   // O1's direct rides are checked per offered pickup above (its spawn filters them); O8's are fixed-clock.
   const sized = OBJECTIVES.filter((o) => o.ride?.dest.kind === 'duration' && !o.ride.dest.direct && o.end !== 'buzzer');
 

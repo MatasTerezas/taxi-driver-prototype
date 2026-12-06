@@ -368,7 +368,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     end: 'dropHere',
     floor: true,
     hailing: 2,
-    ride: { passenger: 'hurry', tipRule: 'hurry', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 33 } },
+    ride: { passenger: 'hurry', tipRule: 'hurry', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 30 } },
     maxLevels: { engine: 5, turbo: 5, tires: 5 },
     startToast: '\u{1F48D} Late for a wedding!',
     bonus: 5,
@@ -458,7 +458,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnMin: 0,
       spawnMax: 0,
       // A short drive to a photo spot on the seafront, grown so the whole objective takes ≥ 30 s flat out.
-      dest: { kind: 'duration', fastestSec: 15, endNear: 'seafront', fillToSec: 31 },
+      dest: { kind: 'duration', fastestSec: 12, endNear: 'seafront', fillToSec: 31 },
     },
     maxLevels: { engine: 5, turbo: 5, tires: 5 },
     startToast: '\u{1F3A8} Make it yours!',
@@ -495,11 +495,11 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     // Fixed length: the buzzer ends it at 90 s (DESIGN §9), so it needs no floor.
     floor: false,
     hailing: 3,
-    ride: { passenger: 'regular', tipRule: 'regular', pickupSec: [2, 5], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 9 } },
+    ride: { passenger: 'regular', tipRule: 'regular', pickupSec: [1.5, 4], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 7 } },
     maxLevels: { engine: 5, turbo: 5, tires: 5 },
     startToast: '⏰ Rush hour! 90 seconds',
     ridesMax: 8,
-    rush: { goal: 60, bonusMax: 30, streakStep: 0.5, streakMax: 3 },
+    rush: { goal: 100, bonusMax: 30, streakStep: 0.5, streakMax: 3 },
     traffic: 6,
     steps: [
       {
@@ -559,7 +559,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       pickupSec: [6, 12],
       spawnMin: 0,
       spawnMax: 0,
-      dest: { kind: 'duration', fastestSec: 42, endNear: 'seafront' },
+      dest: { kind: 'duration', fastestSec: 38, endNear: 'seafront' },
     },
     maxLevels: { engine: 5, turbo: 5, tires: 5 },
     startToast: '\u{1F3A9} The Big Fare!',
