@@ -53,11 +53,13 @@ export const upgradeTuning = {
   tiresCurve: 1,
   /**
    * Price of Lv1 in typical rides (~$22 each); each next level costs `priceGrowth` times more.
-   * 1.8 rides × 1.1 → $40 / 45 / 50 / 55 / 60 per upgrade: maxing all three ≈ 34 rides ($750), and the
-   * ~20 objective rides buy 9 levels (cheapest first). Locked by the pacing test in garage.test.ts.
+   * Phase 6 (user): 1.15 rides × 1.15 → $25 / 30 / 35 / 40 / 45 per upgrade. Maxing all three plus one
+   * paint ≈ 25 rides ($545); the ~12–13 objective rides plus objective bonuses and the O3 coupon buy most of
+   * the 15 levels, and the rest is free roam. Lv1 stays above what the intro pays (~$21), so O1 is driven
+   * at Lv0 (its floor test relies on it). Locked by the pacing tests in garage.test.ts / objectives.test.ts.
    */
-  priceLv1Rides: 1.8,
-  priceGrowth: 1.1,
+  priceLv1Rides: 1.15,
+  priceGrowth: 1.15,
 };
 
 export type UpgradeTuning = typeof upgradeTuning;

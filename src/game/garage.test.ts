@@ -232,28 +232,38 @@ describe('prices (DESIGN §7: escalate, scale from fares)', () => {
     expect(priceFromRides(0.01, ridesTuning, shopTuning)).toBe(shopTuning.priceRounding);
   });
 
-  it('pacing (phase 5): maxing everything ≈ 30–35 typical rides; ~20 objective rides buy 8–9 levels', () => {
+  it('pacing (phase 6): maxing everything plus one paint ≈ 24 typical rides; the objectives buy most levels', () => {
     const ride = ridePayEstimate(ridesTuning);
     expect(ride).toBeGreaterThan(20);
     expect(ride).toBeLessThan(24);
     const prices: number[] = [];
     for (const id of UPGRADE_IDS) for (let l = 1; l <= UPGRADE_MAX_LEVEL; l++) prices.push(upgradePrice(id, l, ridesTuning, shopTuning));
-    const all = prices.reduce((s, p) => s + p, 0);
-    expect(all / ride).toBeGreaterThanOrEqual(30);
-    expect(all / ride).toBeLessThanOrEqual(35);
-    // Ride money only, cheapest first (every upgrade shares one rising curve, so this respects level
-    // order). The O3 coupon adds one free level and objective bonuses a little more on top.
+    const paint = PAINTS[1];
+    if (!paint) throw new Error('paint data');
+    const all = prices.reduce((s, p) => s + p, 0) + garage().g.paintPrice(paint);
+    expect(all / ride).toBeGreaterThanOrEqual(23);
+    expect(all / ride).toBeLessThanOrEqual(25.5);
+    // Every level still costs more than the one before it (levels stay meaningful, prices still rise).
+    for (const id of UPGRADE_IDS) {
+      for (let l = 2; l <= UPGRADE_MAX_LEVEL; l++) {
+        expect(upgradePrice(id, l, ridesTuning, shopTuning)).toBeGreaterThan(upgradePrice(id, l - 1, ridesTuning, shopTuning));
+      }
+    }
+    // Objective income: the rides they contain plus their bonuses, cheapest levels first (every upgrade shares
+    // one rising curve, so this respects level order), plus the O3 coupon's free level.
+    // Part A: the planned sequence (~12.5 rides; intro coins $5 + O2 $15 so far). Part B derives it from data.
+    const income = 12.5 * ride + 20;
     prices.sort((a, b) => a - b);
-    const budget = 20 * ride;
     let spent = 0;
-    let bought = 0;
-    for (const p of prices) {
-      if (spent + p > budget) break;
+    let bought = 1;
+    for (const p of prices.slice(1)) {
+      if (spent + p > income) break;
       spent += p;
       bought++;
     }
-    expect(bought).toBeGreaterThanOrEqual(8);
-    expect(bought).toBeLessThanOrEqual(9);
+    // "Most of the levels", with a few left to earn in free roam.
+    expect(bought).toBeGreaterThanOrEqual(10);
+    expect(bought).toBeLessThanOrEqual(13);
   });
 
   it('paint stays cheap (one typical ride)', () => {
