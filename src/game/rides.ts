@@ -1,7 +1,8 @@
-import { DEFAULT_TIP_RULE, type RidesTuning, type TipRuleId } from '../config/rides';
+import type { PassengerKind } from '../config/objectives';
+import { DEFAULT_TIP_RULE, TIP_RULES, type RidesTuning, type TipRuleId } from '../config/rides';
 import { clamp } from '../core/math';
 import { UNREACHABLE, type CurbSpot, type RoadGraph } from '../world/roadGraph';
-import { computeFare, computeParTime, tipStrategy, type TipState } from './tips';
+import { computeFare, newTipState, parTimeFor, tipStrategy, type TipSignals, type TipState } from './tips';
 
 /**
  * Ride system (R2, DESIGN §3–4, §7, §10): hailing passengers, pickup by stopping, boarding, route,
@@ -40,7 +41,13 @@ export class Passenger {
   look = 0;
   /** True while walking (for the view's bob). */
   walking = false;
+  /** Passenger type (look); 2 in `group` = a pair of friends travelling together (carpool, O9). */
+  kind: PassengerKind = 'regular';
+  group = 1;
 }
+
+/** Signals for a parked cab or a driver on foot: nothing moves the cargo. */
+export const STILL: TipSignals = { drifting: false, bump: 0, accelForward: 0, accelLateral: 0, speed: 0, topSpeed: 1, brakeDecel: 1 };
 
 /** The cab as the ride system sees it. */
 export interface CabState {
@@ -61,6 +68,9 @@ export interface DoorOffsets {
 export interface Wallet {
   money: number;
   ridesDone: number;
+  /** Lifetime fares + tips + bonuses, and tips alone, $ (end-of-shift summary). */
+  earned: number;
+  tips: number;
 }
 
 /**
@@ -91,6 +101,15 @@ export interface RidePlan {
   avoidMinSteps: number;
   /** Drop-off zone radius multiplier (intro assist grows it). */
   dropScale: number;
+  /** Drop-offs per ride: 2 = carpool, either order (DESIGN §9 O9). */
+  stops: number;
+  /** With 'meters': drop-offs only within `nearMaxSteps` road tiles of this field's zero (O7, O10 seafront). */
+  nearField: Int16Array | null;
+  nearMaxSteps: number;
+  /** Tip multiplier at payout (O8 streak). */
+  tipMult: number;
+  /** Passenger type for new spawns. */
+  kind: PassengerKind;
 }
 
 /** One-shot events since the last `consumeEvents()`, for audio, HUD and particles. */
@@ -105,6 +124,10 @@ export interface RideEvents {
   paidTip: number;
   payX: number;
   payZ: number;
+  /** The payout included the early-arrival bonus (in a hurry). */
+  early: boolean;
+  /** The first friend of a carpool got out (the ride goes on). */
+  firstStop: boolean;
 }
 
 export class RideSystem {
@@ -118,19 +141,33 @@ export class RideSystem {
     paidTip: 0,
     payX: 0,
     payZ: 0,
+    early: false,
+    firstStop: false,
   };
   phase: RidePhase = 'search';
   /** Boarding or riding passenger (index into `passengers`), -1 if none. */
   current = -1;
-  /** Destination spot index while riding, -1 if none. */
+  /** Destination spot index while riding, -1 if none. Carpool: the guided stop. */
   dest = -1;
+  /** Carpool's other stop, -1 if none (or once the first friend is out). */
+  dest2 = -1;
+  /** Route chevrons shown. False while a carpool's order is the player's choice (DESIGN §9 O9). */
+  guide = true;
+  /** Carpool: the nearer-stop assist chose the order (the route stays on after the checkpoints). */
+  private orderPicked = false;
+  /** Fare already paid this ride (carpool's first stop), $. */
+  farePaid = 0;
+  /** The last delivered ride arrived within par time (O8 streak). */
+  lastOnTime = false;
+  /** Effective top speed, m/s, set by the game each step (par time of the in-a-hurry and VIP rules). */
+  topSpeed = 0;
   /** Length of the whole ride (checkpoints included) by road, m: fare and par time follow it. */
   routeMeters = 0;
   /** Checkpoints (road tile indices) the ride passes before its drop-off, in order; `viaIndex` = next one. */
   readonly via: Int32Array;
   viaCount = 0;
   viaIndex = 0;
-  readonly tip: TipState = { fare: 0, parTime: 0, elapsed: 0, driverAboard: true, tip: 0 };
+  readonly tip: TipState = newTipState();
   /** Tip rule for the next ride; objectives swap it (DESIGN §9). */
   tipRule: TipRuleId = DEFAULT_TIP_RULE;
   readonly plan: RidePlan;
@@ -156,7 +193,7 @@ export class RideSystem {
     private readonly t: RidesTuning,
     private readonly door: DoorOffsets,
     private readonly rng: () => number = Math.random,
-    readonly wallet: Wallet = { money: 0, ridesDone: 0 },
+    readonly wallet: Wallet = { money: 0, ridesDone: 0, earned: 0, tips: 0 },
   ) {
     for (let i = 0; i < t.passengerPool; i++) this.passengers.push(new Passenger());
     this.via = new Int32Array(t.maxVia);
@@ -173,6 +210,11 @@ export class RideSystem {
       avoidField: null,
       avoidMinSteps: 0,
       dropScale: 1,
+      stops: 1,
+      nearField: null,
+      nearMaxSteps: 0,
+      tipMult: 1,
+      kind: 'regular',
     };
     this.resetPlan();
     this.routeField = graph.makeField();
@@ -188,6 +230,10 @@ export class RideSystem {
 
   get destSpot(): CurbSpot | undefined {
     return this.dest >= 0 ? this.spots[this.dest] : undefined;
+  }
+
+  get dest2Spot(): CurbSpot | undefined {
+    return this.dest2 >= 0 ? this.spots[this.dest2] : undefined;
   }
 
   /** The checkpoint the ride heads for now, as a road tile index, or -1 (none left: the drop-off is next). */
@@ -211,6 +257,11 @@ export class RideSystem {
     p.avoidField = null;
     p.avoidMinSteps = 0;
     p.dropScale = 1;
+    p.stops = 1;
+    p.nearField = null;
+    p.nearMaxSteps = 0;
+    p.tipMult = 1;
+    p.kind = 'regular';
     this.tipRule = DEFAULT_TIP_RULE;
   }
 
@@ -221,12 +272,15 @@ export class RideSystem {
 
   consumeEvents(): void {
     const e = this.events;
-    e.boardStart = e.boarded = e.boardCancelled = e.viaPassed = false;
+    e.boardStart = e.boarded = e.boardCancelled = e.viaPassed = e.early = e.firstStop = false;
     e.paidFare = e.paidTip = 0;
   }
 
-  /** One fixed step. `driving` is false while the driver is on foot (or hopping in). */
-  step(dt: number, cab: CabState, driving: boolean): void {
+  /**
+   * One fixed step. `driving` is false while the driver is on foot (or hopping in); `sig` = the cab's
+   * driving this step, for the tip rules (DESIGN §7).
+   */
+  step(dt: number, cab: CabState, driving: boolean, sig: TipSignals = STILL): void {
     const t = this.t;
     this.trackCab(cab);
 
@@ -271,21 +325,100 @@ export class RideSystem {
       const s = this.tip;
       s.elapsed += dt;
       s.driverAboard = driving;
-      tipStrategy(this.activeRule).update(s, dt);
+      tipStrategy(this.activeRule).update(s, dt, driving ? sig : STILL);
       if (this.viaIndex < this.viaCount) {
         // Checkpoints are driven through, not stopped at: entering the tile counts.
         if (this.cabTile === this.via[this.viaIndex]) {
           this.viaIndex++;
           this.events.viaPassed = true;
           this.aimRoute();
+          // Carpool: past the last checkpoint the order is the player's choice (no route line).
+          if (this.viaIndex >= this.viaCount && this.dest2 >= 0) {
+            if (this.orderPicked) {
+              this.orderPicked = false;
+              this.guideNearerStop();
+            } else {
+              this.guide = false;
+              this.routeCount = 0;
+              this.routeVersion++;
+            }
+          }
         }
-        this.refreshRoute();
+        if (this.guide) this.refreshRoute();
         return;
       }
       const d = this.destSpot;
-      if (d && stopped && (cab.x - d.zoneX) ** 2 + (cab.z - d.zoneZ) ** 2 <= this.dropRadius ** 2) this.dropOff(cab);
-      else this.refreshRoute();
+      const d2 = this.dest2Spot;
+      if (d2 && stopped && this.inZone(cab, d2)) {
+        // The other stop first: it becomes the guided one, then the friend gets out there.
+        const t2 = this.dest;
+        this.dest = this.dest2;
+        this.dest2 = t2;
+        this.firstStop(cab);
+      } else if (d && stopped && this.inZone(cab, d)) {
+        if (this.dest2 >= 0) this.firstStop(cab);
+        else this.dropOff(cab, 1);
+      } else if (this.guide) this.refreshRoute();
     }
+  }
+
+  private inZone(cab: CabState, s: CurbSpot): boolean {
+    return (cab.x - s.zoneX) ** 2 + (cab.z - s.zoneZ) ** 2 <= this.dropRadius ** 2;
+  }
+
+  /**
+   * Assist (O4, O10 "shortest path"): the checkpoints still ahead are dropped, so the route runs straight to
+   * the drop-off. Pay stays as planned (it never pays less, DESIGN §9).
+   */
+  dropCheckpoints(): void {
+    if (this.phase !== 'riding' || this.viaIndex >= this.viaCount) return;
+    this.viaCount = this.viaIndex;
+    this.aimRoute();
+    this.refreshRoute();
+  }
+
+  /** Assist (O9): the route line picks the carpool stop nearer the cab by road. */
+  guideNearerStop(): void {
+    if (this.phase !== 'riding' || this.orderPicked || this.dest2 < 0) return;
+    this.orderPicked = true;
+    if (this.viaIndex < this.viaCount) return;
+    const a = this.destSpot;
+    const b = this.dest2Spot;
+    if (a && b && this.graph.dist(this.cabTile, b.roadIndex) < this.graph.dist(this.cabTile, a.roadIndex)) {
+      const t = this.dest;
+      this.dest = this.dest2;
+      this.dest2 = t;
+    }
+    this.guide = true;
+    this.aimRoute();
+    this.refreshRoute();
+  }
+
+  /**
+   * O8 buzzer (DESIGN §9): a ride in progress ends where the cab is and pays fare × the share of the route
+   * already driven, plus the tip earned so far. A boarding in progress is cancelled (nothing driven yet).
+   */
+  completeProRata(cab: CabState): void {
+    if (this.phase === 'boarding') {
+      this.cancelBoarding();
+      return;
+    }
+    if (this.phase !== 'riding') return;
+    const g = this.graph;
+    let left = 0;
+    let at = this.cabTile;
+    for (let k = this.viaIndex; k < this.viaCount; k++) {
+      const v = this.via[k] ?? at;
+      left += Math.max(0, g.dist(at, v));
+      at = v;
+    }
+    const d = this.destSpot;
+    if (d) left += Math.max(0, g.dist(at, d.roadIndex));
+    const d2 = this.dest2Spot;
+    if (d && d2) left += Math.max(0, g.dist(d.roadIndex, d2.roadIndex));
+    const frac = this.routeMeters > 0 ? clamp(1 - (left * g.grid.tileSize) / this.routeMeters, 0, 1) : 1;
+    this.dest2 = -1;
+    this.dropOff(cab, frac);
   }
 
   /**
@@ -295,6 +428,7 @@ export class RideSystem {
   planFrom(spot: number): number {
     this.viaCount = 0;
     this.viaIndex = 0;
+    this.dest2 = -1;
     const s = this.spots[spot];
     this.dest = this.pickDestination(s ? s.roadIndex : this.cabTile, spot);
     return this.dest;
@@ -362,7 +496,7 @@ export class RideSystem {
     for (const p of this.passengers) p.state = 'inactive';
     this.phase = 'search';
     this.current = -1;
-    this.dest = -1;
+    this.dest = this.dest2 = -1;
     this.viaCount = this.viaIndex = 0;
     this.routeCount = 0;
     this.routeVersion++;
@@ -384,7 +518,10 @@ export class RideSystem {
     const p = this.passengers[this.current];
     if (!p) return;
     if (this.phase === 'boarding') this.finishBoarding(p);
-    if (this.phase === 'riding') this.dropOff(cab);
+    if (this.phase === 'riding') {
+      this.dest2 = -1;
+      this.dropOff(cab, 1);
+    }
   }
 
   // --- States ---
@@ -496,6 +633,7 @@ export class RideSystem {
     const from = this.spots[p.spot];
     this.viaCount = 0;
     this.viaIndex = 0;
+    this.dest2 = -1;
     this.dest = this.pickDestination(from ? from.roadIndex : this.cabTile, p.spot);
     const d = this.destSpot;
     if (!d) {
@@ -509,13 +647,21 @@ export class RideSystem {
     this.activeRule = this.tipRule;
     const s = this.tip;
     s.fare = computeFare(this.routeMeters, this.t);
-    s.parTime = computeParTime(this.routeMeters, this.t);
+    s.parTime = parTimeFor(TIP_RULES[this.activeRule], this.routeMeters, this.topSpeed, this.t);
     s.elapsed = 0;
     s.driverAboard = true;
+    s.protect = false;
     tipStrategy(this.activeRule).start(s);
+    this.farePaid = 0;
+    // Carpool: the order is the player's call, so no route line until they pick (or the assist does);
+    // checkpoints before the stops are guided as usual.
+    this.orderPicked = false;
+    this.guide = this.dest2 < 0 || this.viaCount > 0;
+    this.routeCount = 0;
+    this.routeVersion++;
     this.phase = 'riding';
     this.routeFrom = -1;
-    this.refreshRoute();
+    if (this.guide) this.refreshRoute();
     this.events.boarded = true;
   }
 
@@ -526,29 +672,75 @@ export class RideSystem {
     this.routeFrom = -1;
   }
 
-  private dropOff(cab: CabState): void {
-    const p = this.passengers[this.current];
+  /**
+   * Carpool's first stop (DESIGN §9 O9): one friend gets out with half the fare and half the tip so far; the
+   * ride goes on to the other stop with the route line back on.
+   */
+  private firstStop(cab: CabState): void {
+    const s = this.tip;
+    const fare = Math.floor(s.fare / 2);
+    const tip = Math.floor(s.tip / 2);
+    s.tip -= tip;
+    this.farePaid = fare;
+    this.pay(cab, fare, tip);
+    this.events.firstStop = true;
+    const rider = this.passengers[this.current];
+    if (rider) rider.group = 1;
+    const friend = this.passengers.find((q) => q.state === 'inactive');
+    if (friend) {
+      friend.kind = rider?.kind ?? 'friends';
+      friend.look = ((rider?.look ?? 0) + 0.5) % 1;
+      friend.group = 1;
+      this.leave(friend, cab, rider?.doorSign ?? 1, this.dest);
+    }
+    this.dest = this.dest2;
+    this.dest2 = -1;
+    this.guide = true;
+    this.aimRoute();
+    this.refreshRoute();
+  }
+
+  private pay(cab: CabState, fare: number, tip: number): void {
     const e = this.events;
-    const tip = Math.round(this.tip.tip);
-    e.paidFare += this.tip.fare;
+    e.paidFare += fare;
     e.paidTip += tip;
-    this.wallet.money += this.tip.fare + tip;
-    this.wallet.ridesDone++;
+    this.wallet.money += fare + tip;
+    this.wallet.earned += fare + tip;
+    this.wallet.tips += tip;
     e.payX = cab.x;
     e.payZ = cab.z;
+  }
+
+  private leave(p: Passenger, cab: CabState, doorSign: number, spot: number): void {
+    p.state = 'leaving';
+    p.timer = 0;
+    p.spot = spot;
+    p.doorSign = doorSign;
+    p.fromX = this.doorX(cab, doorSign);
+    p.fromZ = this.doorZ(cab, doorSign);
+    p.x = p.prevX = p.fromX;
+    p.z = p.prevZ = p.fromZ;
+    p.opacity = 1;
+  }
+
+  /** Ends the ride: `frac` of the remaining fare (1 = full; O8's buzzer pays pro rata), the tip and any early bonus. */
+  private dropOff(cab: CabState, frac: number): void {
+    const p = this.passengers[this.current];
+    const s = this.tip;
+    const bonus = frac >= 1 ? tipStrategy(this.activeRule).bonus(s) : 0;
+    const tip = Math.round((s.tip + bonus) * this.plan.tipMult);
+    this.events.early = bonus > 0;
+    this.lastOnTime = frac >= 1 && s.elapsed <= s.parTime;
+    this.pay(cab, Math.round((s.fare - this.farePaid) * frac), tip);
+    this.wallet.ridesDone++;
     if (p) {
-      p.state = 'leaving';
-      p.timer = 0;
-      p.spot = this.dest;
-      p.fromX = this.doorX(cab, p.doorSign);
-      p.fromZ = this.doorZ(cab, p.doorSign);
-      p.x = p.prevX = p.fromX;
-      p.z = p.prevZ = p.fromZ;
-      p.opacity = 1;
+      this.leave(p, cab, p.doorSign, this.dest);
+      p.group = 1;
     }
     this.phase = 'search';
     this.current = -1;
-    this.dest = -1;
+    this.dest = this.dest2 = -1;
+    this.guide = true;
     this.viaCount = this.viaIndex = 0;
     this.routeCount = 0;
     this.routeVersion++;
@@ -592,6 +784,8 @@ export class RideSystem {
     p.opacity = 1;
     p.walking = false;
     p.look = this.rng();
+    p.kind = this.plan.kind;
+    p.group = this.plan.stops > 1 ? 2 : 1;
   }
 
   /**
@@ -647,7 +841,7 @@ export class RideSystem {
       const s = this.spots[plan.destSpot];
       if (s && plan.destSpot !== fromSpot && (this.scratch[s.roadIndex] ?? UNREACHABLE) !== UNREACHABLE) pick = plan.destSpot;
     } else if (plan.destKind === 'meters') {
-      pick = this.pickByLength(fromRoad, fromSpot, plan.destMeters, space2);
+      pick = plan.stops > 1 ? this.pickPair(fromRoad, fromSpot, plan.destMeters, space2) : this.pickByLength(fromRoad, fromSpot, plan.destMeters, space2);
       if (pick >= 0) return pick;
     }
     if (pick < 0) pick = this.pickInRange(fromSpot, space2);
@@ -666,7 +860,116 @@ export class RideSystem {
     const plan = this.plan;
     if (i === fromSpot) return false;
     if (anyFar && plan.avoidField && (plan.avoidField[s.roadIndex] ?? 0) < plan.avoidMinSteps) return false;
+    if (plan.nearField) {
+      const d = plan.nearField[s.roadIndex] ?? UNREACHABLE;
+      if (d === UNREACHABLE || d > plan.nearMaxSteps) return false;
+    }
     return true;
+  }
+
+  /**
+   * Carpool (DESIGN §9 O9): two drop-offs A and B whose *shorter* order (nearer stop first, then the other)
+   * makes the route at least `meters` to drive and at most `routeSlack` longer, each stop well apart from the
+   * pickup and from each other. When no pair is far enough (a fast cab in a small town), pass-through
+   * checkpoints come first, as in solo rides; the order choice starts after them. Sets `dest2`; returns A.
+   */
+  private pickPair(fromRoad: number, fromSpot: number, meters: number, space2: number): number {
+    const g = this.graph;
+    const t = this.t;
+    const need = this.legSteps(meters);
+    const anyFar = this.anyFar;
+    let cur = fromRoad;
+    let used = 0;
+    for (let legs = 0; legs <= t.maxVia; legs++) {
+      const lo = need + 2 + legs - used;
+      const hi = Math.ceil((need + 2 + legs) * (1 + t.routeSlack)) - used;
+      const fit = this.pairFrom(cur, fromRoad, fromSpot, lo, hi, space2, anyFar);
+      if (fit || legs === t.maxVia) break;
+      const v = this.carpoolVia(cur, fromRoad, lo);
+      if (v < 0) break;
+      used += g.dist(cur, v);
+      cur = v;
+      this.via[this.viaCount++] = v;
+    }
+    const sa = this.spots[this.pairA];
+    const sb = this.spots[this.pairB];
+    if (!sa || !sb) {
+      this.viaCount = 0;
+      return -1;
+    }
+    this.dest2 = this.pairB;
+    this.routeMeters = (used + this.pairLen) * g.grid.tileSize;
+    return this.pairA;
+  }
+
+  private pairA = -1;
+  private pairB = -1;
+  private pairLen = 0;
+
+  /**
+   * A random stop pair from road tile `from` whose shorter order is lo–hi steps (true), else the longest pair
+   * (false). Both stops ≥ `viaMinLegTiles` from `from`, from the pickup and from each other. Writes pairA/B/Len.
+   */
+  private pairFrom(from: number, pickup: number, fromSpot: number, lo: number, hi: number, space2: number, anyFar: boolean): boolean {
+    const g = this.graph;
+    const minLeg = this.t.viaMinLegTiles;
+    let seen = 0;
+    let best = -1;
+    this.pairA = this.pairB = -1;
+    let ba = -1;
+    let bb = -1;
+    for (let a = 0; a < this.spots.length; a++) {
+      const sa = this.spots[a];
+      if (!sa || !this.dropAllowed(sa, a, fromSpot, anyFar) || this.crowded(sa, space2)) continue;
+      const da = g.dist(from, sa.roadIndex);
+      if (da < minLeg || g.dist(pickup, sa.roadIndex) < minLeg) continue;
+      for (let b = a + 1; b < this.spots.length; b++) {
+        const sb = this.spots[b];
+        if (!sb || !this.dropAllowed(sb, b, fromSpot, anyFar) || this.crowded(sb, space2)) continue;
+        const db = g.dist(from, sb.roadIndex);
+        const dab = g.dist(sa.roadIndex, sb.roadIndex);
+        if (db < minLeg || dab < minLeg || g.dist(pickup, sb.roadIndex) < minLeg) continue;
+        const len = Math.min(da, db) + dab;
+        if (len >= lo && len <= hi) {
+          seen++;
+          if (this.rng() * seen < 1) {
+            this.pairA = a;
+            this.pairB = b;
+            this.pairLen = len;
+          }
+        } else if (seen === 0 && len > best) {
+          best = len;
+          ba = a;
+          bb = b;
+        }
+      }
+    }
+    if (seen > 0) return true;
+    this.pairA = ba;
+    this.pairB = bb;
+    this.pairLen = Math.max(0, best);
+    return false;
+  }
+
+  /** A carpool checkpoint: a road tile 30–55% of the remaining steps away, apart from the route so far. */
+  private carpoolVia(cur: number, start: number, remaining: number): number {
+    const g = this.graph;
+    const minLeg = this.t.viaMinLegTiles;
+    const lo = Math.max(minLeg, Math.ceil(remaining * 0.3));
+    const hi = Math.floor(remaining * 0.55);
+    let seen = 0;
+    let pick = -1;
+    for (let v = 0; v < g.size; v++) {
+      if (!g.isDrivable(v) || g.grid.rule(g.colOf(v), g.rowOf(v))?.kind === 'garagePad') continue;
+      const dv = g.dist(cur, v);
+      if (dv < lo || dv > hi || g.dist(start, v) < minLeg) continue;
+      let clash = false;
+      for (let k = 0; k < this.viaCount; k++) if (g.dist(this.via[k] ?? -1, v) < minLeg) clash = true;
+      if (clash) continue;
+      seen++;
+      if (this.rng() * seen < 1) pick = v;
+    }
+    return pick;
   }
 
   /** Longest direct road distance, in steps, from a road tile to an allowed drop-off (-1 if none). */

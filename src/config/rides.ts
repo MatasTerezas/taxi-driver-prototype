@@ -64,7 +64,7 @@ export const ridesTuning = {
    */
   routeSlack: 0.25,
   /** At most this many pass-through checkpoints when no single drop-off is far enough (fast cab, small town). */
-  maxVia: 3,
+  maxVia: 4,
   /** Checkpoints sit at least this many road tiles from each other and from the pickup (no doubling back). */
   viaMinLegTiles: 5,
   /**
@@ -76,33 +76,68 @@ export const ridesTuning = {
   assistDropScale: 2.2,
 
   // --- Pooling ---
-  /** Passenger slots: maxHailing + 1 riding + 1 leaving. */
-  passengerPool: 5,
+  /** Passenger slots: maxHailing + 1 riding + 1 leaving + a carpool friend leaving first. */
+  passengerPool: 6,
 };
 
 export type RidesTuning = typeof ridesTuning;
 
 /**
- * Tip rules as data (DESIGN §7). `kind` picks the strategy in src/game/tips.ts; objectives swap the
- * rule by id. Percentages are of the fare.
+ * Tip rules as data (DESIGN §7): one per passenger type; objectives pick one by id. One strategy in
+ * src/game/tips.ts reads every optional part. Percentages are of the fare.
  */
 export const TIP_RULES = {
   /** Regular townsfolk: starts at +30 %, drains slowly after par time, and while the driver is out. */
-  regular: { kind: 'draining', startPct: 0.3, drainPctPerSec: 0.015, waitDrainPctPerSec: 0.03 },
+  regular: { kind: 'regular', startPct: 0.3, drainPctPerSec: 0.015, waitDrainPctPerSec: 0.03 },
+  /** In a hurry (O4): a big tip that drains fast after a par set by the cab's own top speed; early = bonus. */
+  hurry: { kind: 'hurry', startPct: 0.6, drainPctPerSec: 0.05, waitDrainPctPerSec: 0.08, parFrac: 0.7, earlyBonusPct: 0.2 },
+  /** Thrill seeker (O5): starts small and grows with every second of drifting ("Wheee!"). */
+  thrill: { kind: 'thrill', startPct: 0.1, drainPctPerSec: 0, waitDrainPctPerSec: 0.03, driftPctPerSec: 0.25, maxPct: 1 },
+  /** Careful (O6, grandma's cake): six slices; each bump, hard brake or hard swerve costs one. */
+  careful: { kind: 'careful', startPct: 0.6, drainPctPerSec: 0.01, waitDrainPctPerSec: 0.03, slices: 6 },
+  /** VIP (O10): a mix: a par to beat, drift bonus, and rough driving costs. */
+  vip: { kind: 'vip', startPct: 0.5, drainPctPerSec: 0.02, waitDrainPctPerSec: 0.05, parFrac: 0.6, driftPctPerSec: 0.12, maxPct: 1, slices: 5 },
 } as const satisfies Record<string, TipRuleData>;
 
 export type TipRuleId = keyof typeof TIP_RULES;
 
-export interface DrainingTipData {
-  kind: 'draining';
+export interface TipRuleData {
+  /** Passenger type label (HUD styling, docs). */
+  kind: string;
   startPct: number;
   /** Drain per second after par time. */
   drainPctPerSec: number;
   /** Drain per second while the driver is out of the cab with the passenger waiting (DESIGN §4). */
   waitDrainPctPerSec: number;
+  /** Par time from the cab's own top speed: route ÷ (parFrac × top speed) + grace. */
+  parFrac?: number;
+  /** Bonus at the drop-off when delivered within par. */
+  earlyBonusPct?: number;
+  /** Growth per second of drifting, up to `maxPct`. */
+  driftPctPerSec?: number;
+  maxPct?: number;
+  /** Cargo slices: rough driving loses one (startPct ÷ slices of the fare). */
+  slices?: number;
 }
 
-export type TipRuleData = DrainingTipData;
+/**
+ * Rough driving (DESIGN §9 O6): what costs a slice of the careful passenger's cake. Thresholds scale with the
+ * cab's own top speed and brake, because upgrades multiply the forces (measured in the car sim, phase 6: a 90°
+ * turn at 40% stick is 15 m/s² sideways at Lv0, 34 at Lv5; a 45° bend at full speed 27 and 58). Letting go
+ * of the stick always stops hard (arcade stop), so that only counts above a speed: slowing down first is the
+ * skill O6 teaches.
+ */
+export const roughTuning = {
+  /** Wall or traffic impact, m/s. */
+  bumpSpeed: 2.5,
+  /** Braking at ≥ this fraction of the cab's release brake, while faster than this fraction of its top speed. */
+  brakeFrac: 0.75,
+  brakeMinSpeedFrac: 0.45,
+  /** Sideways acceleration ≥ this × top speed (m/s² per m/s): Lv0 ~24, a full-speed 45° bend counts, a 40% turn doesn't. */
+  lateralPerTopSpeed: 1.6,
+  /** After a lost slice, the next can't go for this long, s. */
+  cooldown: 0.9,
+};
 
 /** The free-roam passenger's rule. */
 export const DEFAULT_TIP_RULE: TipRuleId = 'regular';

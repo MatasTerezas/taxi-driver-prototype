@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { carTuning, type CarTuning } from '../config/car';
-import { ridesTuning } from '../config/rides';
+import { INTRO_COINS, introCoinTuning, OBJECTIVES, objectiveTiming } from '../config/objectives';
+import { ridesTuning, TIP_RULES } from '../config/rides';
 import { PAINTS, shopTuning, UPGRADE_IDS, UPGRADE_MAX_LEVEL, UPGRADES, type UpgradeId } from '../config/shop';
 import type { InputState } from '../input/input';
 import { makeCircleHit, type CircleHit, type CollisionWorld } from '../world/collision';
@@ -51,7 +52,7 @@ function launch(t: CarTuning, seconds: number): number {
 }
 
 function garage(money = 0): { g: Garage; w: Wallet } {
-  return { g: new Garage(newGarageState(), ridesTuning, shopTuning), w: { money, ridesDone: 0 } };
+  return { g: new Garage(newGarageState(), ridesTuning, shopTuning), w: { money, ridesDone: 0, earned: 0, tips: 0 } };
 }
 
 describe('6-level scaling (DESIGN §7: Lv0–Lv5)', () => {
@@ -249,10 +250,11 @@ describe('prices (DESIGN §7: escalate, scale from fares)', () => {
         expect(upgradePrice(id, l, ridesTuning, shopTuning)).toBeGreaterThan(upgradePrice(id, l - 1, ridesTuning, shopTuning));
       }
     }
-    // Objective income: the rides they contain plus their bonuses, cheapest levels first (every upgrade shares
-    // one rising curve, so this respects level order), plus the O3 coupon's free level.
-    // Part A: the planned sequence (~12.5 rides; intro coins $5 + O2 $15 so far). Part B derives it from data.
-    const income = 12.5 * ride + 20;
+    // Objective income from the objective data (typical play, below), spent cheapest levels first (every
+    // upgrade shares one rising curve, so this respects level order), plus the O3 coupon's free level.
+    const { income, rides } = typicalObjectiveIncome();
+    expect(rides).toBeGreaterThanOrEqual(11);
+    expect(rides).toBeLessThanOrEqual(15);
     prices.sort((a, b) => a - b);
     let spent = 0;
     let bought = 1;
@@ -261,9 +263,10 @@ describe('prices (DESIGN §7: escalate, scale from fares)', () => {
       spent += p;
       bought++;
     }
-    // "Most of the levels", with a few left to earn in free roam.
-    expect(bought).toBeGreaterThanOrEqual(10);
-    expect(bought).toBeLessThanOrEqual(13);
+    // "Most of the levels" (user, phase 6), with one or two left to earn in free roam. Objective rides are
+    // long (their 30 s floors), so they pay more than the average ride the prices are set in.
+    expect(bought).toBeGreaterThanOrEqual(11);
+    expect(bought).toBeLessThanOrEqual(14);
   });
 
   it('paint stays cheap (one typical ride)', () => {
@@ -359,3 +362,37 @@ describe('purchase rules', () => {
     expect(goal.affordable).toBe(false);
   });
 });
+
+/**
+ * What the objectives pay in typical play, from their data (DESIGN §7 pacing): every ride at its sized length
+ * at Engine Lv0 (a low estimate: upgraded cabs get longer, better-paid routes) with the slack half used, plus
+ * the tip rule's starting tip, coins, rewards and bonuses. O8 chains as many rides as fit in 90 s at the
+ * typical pace (`cruiseSpeedFrac` of top speed) and earns its bonus share.
+ */
+function typicalObjectiveIncome(): { income: number; rides: number } {
+  const v = carTuning.maxSpeed;
+  const cruise = ridesTuning.cruiseSpeedFrac;
+  let income = 0;
+  let rides = 0;
+  for (const o of OBJECTIVES) {
+    income += o.bonus ?? 0;
+    if (o.id === 'intro') income += INTRO_COINS.length * introCoinTuning.value;
+    for (const s of o.steps) if (s.kind === 'reachOwner') income += s.reward;
+    const r = o.ride;
+    if (!r) continue;
+    const tipPct = TIP_RULES[r.tipRule].startPct;
+    // The intro's fixed ride is ~110 m (objectives.test.ts).
+    const meters = r.dest.kind === 'duration' ? r.dest.fastestSec * v * (1 + ridesTuning.routeSlack / 2) : 110;
+    const fare = computeFare(meters, ridesTuning);
+    const pay = fare + Math.round(fare * tipPct);
+    let n = 1;
+    if (o.rush && r.dest.kind === 'duration') {
+      const search = r.pickupSec ? (r.pickupSec[0] + r.pickupSec[1]) / 2 : 5;
+      n = Math.floor(objectiveTiming.endSec / ((search + r.dest.fastestSec) / cruise + 3));
+      income += Math.round(o.rush.bonusMax * Math.min(1, (n * pay) / o.rush.goal));
+    }
+    income += n * pay;
+    rides += n;
+  }
+  return { income, rides };
+}

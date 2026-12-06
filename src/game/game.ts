@@ -3,6 +3,7 @@ import { footTuning } from '../config/foot';
 import { ridesTuning } from '../config/rides';
 import { shopTuning, type UpgradeId } from '../config/shop';
 import { SPAWN } from '../config/town';
+import { trafficTuning } from '../config/traffic';
 import { wrapAngle } from '../core/math';
 import type { InputState } from '../input/input';
 import type { CollisionWorld } from '../world/collision';
@@ -11,11 +12,13 @@ import type { TownGrid } from '../world/townGrid';
 import { Car } from './car';
 import { EnterRing } from './enterRing';
 import { applyUpgrades, Garage, type BuyResult } from './garage';
-import { RideSystem } from './rides';
+import { RideSystem, STILL } from './rides';
 import { ObjectiveRunner } from './objectives';
 import { newProgress, type Progress } from './save';
 import { ShopGate } from './shopGate';
 import { TimingLog } from './timingLog';
+import type { TipSignals } from './tips';
+import { Traffic, type TrafficObstacle } from './traffic';
 import { Walker, type BlockingCircle } from './walker';
 
 export type Mode = 'foot' | 'hopIn' | 'drive';
@@ -43,6 +46,10 @@ export class Game {
   readonly rides: RideSystem;
   readonly garage: Garage;
   readonly shop = new ShopGate(shopTuning);
+  /** Light traffic (O6 on, DESIGN §9); the objective runner sets how many cars. */
+  readonly traffic: Traffic;
+  /** This step's driving, for the tip rules (DESIGN §7); still while on foot. */
+  readonly signals: TipSignals = { ...STILL };
   /** Intro and objectives (R4); runs after the ride system every step. Start it with `objectives.start()`. */
   readonly objectives: ObjectiveRunner;
   mode: Mode = 'foot';
@@ -64,6 +71,10 @@ export class Game {
   ];
   private hopFromX = 0;
   private hopFromZ = 0;
+  private readonly obstacles: TrafficObstacle[] = [
+    { x: 0, z: 0 },
+    { x: 0, z: 0 },
+  ];
 
   constructor(
     readonly grid: TownGrid,
@@ -75,6 +86,7 @@ export class Game {
     const spots = findCurbSpots(grid, this.graph, ridesTuning.dropCurbOffset);
     this.rides = new RideSystem(this.graph, spots, ridesTuning, footTuning, Math.random, progress.wallet);
     this.garage = new Garage(progress.garage, ridesTuning, shopTuning);
+    this.traffic = new Traffic(grid, trafficTuning);
     applyUpgrades(carTuning, progress.garage.levels, this.carTuning);
     this.objectives = new ObjectiveRunner(this, timing);
     this.spawn();
@@ -133,6 +145,7 @@ export class Game {
   /** Objective restart (debug): everyone back to the start, no passengers. */
   restartWorld(): void {
     this.rides.clearAll();
+    this.traffic.clear();
     this.shop.dismiss();
     this.spawn();
   }
@@ -163,7 +176,10 @@ export class Game {
         this.stepDrive(input, dt);
         break;
     }
-    this.rides.step(dt, this.car, this.mode === 'drive');
+    if (this.mode !== 'drive') Object.assign(this.signals, STILL);
+    this.stepTraffic(dt);
+    this.rides.topSpeed = this.carTuning.maxSpeed;
+    this.rides.step(dt, this.car, this.mode === 'drive', this.signals);
     const c = this.car;
     const onPad = this.grid.rule(this.grid.colAt(c.x), this.grid.rowAt(c.z))?.kind === 'garagePad';
     this.shop.update(onPad, this.mode === 'drive', c.speed, c.stoppedTime);
@@ -235,8 +251,38 @@ export class Game {
     }
   }
 
+  /** Traffic yields to the cab and the driver; contact with a driven cab shoves it (a bump for the tips). */
+  private stepTraffic(dt: number): void {
+    if (this.traffic.target === 0 && this.traffic.activeCount === 0) return;
+    const o0 = this.obstacles[0];
+    const o1 = this.obstacles[1];
+    if (o0 && o1) {
+      o0.x = this.car.x;
+      o0.z = this.car.z;
+      // While driving the walker's position is stale (left at the door): the cab is the only obstacle.
+      const onFoot = this.mode !== 'drive';
+      o1.x = onFoot ? this.walker.x : this.car.x;
+      o1.z = onFoot ? this.walker.z : this.car.z;
+    }
+    const driving = this.mode === 'drive';
+    this.traffic.step(dt, this.obstacles, driving ? this.car : null, this.car.x, this.car.z);
+    if (driving && this.car.bumpSpeed > this.signals.bump) {
+      this.signals.bump = this.car.bumpSpeed;
+      this.events.bumpSpeed = Math.max(this.events.bumpSpeed, this.car.bumpSpeed);
+    }
+    this.car.clearEvents();
+  }
+
   private stepDrive(input: InputState, dt: number): void {
     this.car.step(input, dt, this.world);
+    const sg = this.signals;
+    sg.drifting = this.car.drifting;
+    sg.bump = this.car.bumpSpeed;
+    sg.accelForward = this.car.accelForward;
+    sg.accelLateral = this.car.accelLateral;
+    sg.speed = this.car.speed;
+    sg.topSpeed = this.carTuning.maxSpeed;
+    sg.brakeDecel = this.carTuning.brakeDecel;
     const ev = this.events;
     ev.bumpSpeed = Math.max(ev.bumpSpeed, this.car.bumpSpeed);
     ev.boost = Math.max(ev.boost, this.car.boostGiven);

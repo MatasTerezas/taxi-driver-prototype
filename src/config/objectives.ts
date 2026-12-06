@@ -4,7 +4,7 @@ import type { UpgradeId } from './shop';
 /**
  * Intro and objectives as data (R4, DESIGN §8–9, §11). The runner in src/game/objectives.ts only knows the
  * step kinds below; names, hints, timings, passengers, places and rules all live here, so retuning an
- * objective after a timing run means editing this file. O4–O10 are not built yet.
+ * objective after a timing run means editing this file.
  *
  * Places are in tile coordinates (col, row; fractions allowed; row 0 = north), so they follow the map.
  */
@@ -45,9 +45,19 @@ export const PLACES = {
    * it was at col 22, row 11, too close once a garage stop in O2 counts).
    */
   speedGate: { col: 25, row: 5.5 },
+  /** O7 photographer: the kerb just east of the garage pad, so the showcase starts as the shop closes. */
+  photographer: { col: 16.7, row: 17 },
 } as const;
 
 export type PlaceId = keyof typeof PLACES;
+
+/** Areas a ride can be made to end in (tile rectangles, inclusive): drop-offs on their road tiles only. */
+export const AREAS = {
+  /** The harbour road along the water (O7 photo spot, O10 finale). */
+  seafront: { col0: 1, col1: 25, row0: 25, row1: 25 },
+} as const;
+
+export type AreaId = keyof typeof AREAS;
 
 /** The intro's coin trail: a gentle drift toward the passenger's kerb lane (tile coords). */
 export const INTRO_COINS: readonly { col: number; row: number }[] = [
@@ -102,11 +112,20 @@ export type DestRule =
       farFromParkMeters?: number;
       /** Drop-offs in one ride (carpool: 2, any order); `fastestSec` covers the shorter order. Default 1. */
       stops?: number;
+      /** The ride ends on this area's road (O7 photo spot, O10 harbour). */
+      endNear?: AreaId;
+      /**
+       * Grow the ride so the objective's fastest run reaches this many seconds: the route is sized at boarding
+       * to max(`fastestSec`, `fillToSec` − seconds already spent). O7's floor holds wherever the shop stop was.
+       */
+      fillToSec?: number;
     };
 
+/** Passenger types (DESIGN §7 table); each has its own look and tip rule. */
+export type PassengerKind = 'regular' | 'hurry' | 'thrill' | 'careful' | 'friends' | 'photographer' | 'vip';
+
 export interface RideRule {
-  /** Passenger look/type. Only "regular" exists so far; O4+ add types. */
-  passenger: 'regular';
+  passenger: PassengerKind;
   tipRule: TipRuleId;
   /** Scripted pickup spot (intro). Without it, the free-roam hailing pool is the search. */
   spawnAt?: PlaceId;
@@ -127,26 +146,53 @@ export type StepData =
   | { kind: 'enterCab'; hints: StepHints }
   /** Intro: drive along the coin trail until close to the waiting passenger. */
   | { kind: 'coins'; untilNear: PlaceId; nearRadius: number; hints: StepHints }
-  /** Deliver one ride. */
-  | { kind: 'ride'; near?: number; hints: StepHints }
+  /** Deliver one ride. `chain`: keep delivering until the objective's buzzer (O8). */
+  | { kind: 'ride'; chain?: boolean; hints: StepHints }
   /** O2: walk to the scarf owner. `near` = driving this close to the park counts as "there". */
   | { kind: 'reachOwner'; near: number; reachRadius: number; reward: number; hints: StepHints }
   /** O3: pass the speed gate. `record` stores the speed; `beatFrac` needs that fraction of top speed. */
   | { kind: 'gate'; record: boolean; beatFrac: number; hints: StepHints }
-  /** O3: buy any upgrade level at the garage. `coupon` grants the free one when the step starts. */
-  | { kind: 'buy'; coupon: boolean; fallback: UpgradeId; hints: StepHints }
+  /**
+   * Buy at the garage. O3: any upgrade level, `coupon` grants the free one when the step starts. O7: `paint`
+   * counts too, and `couponIfBroke` grants a free level only if nothing is affordable (never a dead end).
+   */
+  | { kind: 'buy'; coupon: boolean; couponIfBroke?: boolean; paint?: boolean; fallback: UpgradeId; hints: StepHints }
   /** A card that auto-advances (a tap skips). */
   | { kind: 'card'; seconds: number; lines: readonly string[] };
 
 export type StepKind = StepData['kind'];
 
 /** Soft help at `assistSec` (DESIGN §9 table). */
-export type AssistId = 'passengerNear' | 'ownerWalks' | 'highlightShop' | 'introHelp';
-/** What the graceful end at `endSec` does (DESIGN §9). */
-export type EndId = 'dropHere' | 'ownerTakes' | 'freeUpgrade';
+export type AssistId =
+  | 'passengerNear'
+  | 'ownerWalks'
+  | 'highlightShop'
+  | 'introHelp'
+  /** O4, O10: the route drops its remaining checkpoints (the straight way to the drop-off); O10 also grows the zone. */
+  | 'shortRoute'
+  /** O5: the handbrake hint comes back. */
+  | 'brakeHint'
+  /** O6: the cake stops losing slices; the drop-off zone grows. */
+  | 'protectCargo'
+  /** O8: "Last call!", a passenger right next to the cab. */
+  | 'lastCall'
+  /** O9: the route line picks the nearer stop. */
+  | 'nearerStop';
+/** What the graceful end at `endSec` does (DESIGN §9). `buzzer` = O8's normal end; `maybeLater` = O7. */
+export type EndId = 'dropHere' | 'ownerTakes' | 'freeUpgrade' | 'buzzer' | 'maybeLater';
+
+/** O8 Rush Hour: the score attack's rules (DESIGN §9). */
+export interface RushRule {
+  /** Earnings goal for the full bonus, $; the bonus scales with progress toward it and never fails. */
+  goal: number;
+  bonusMax: number;
+  /** Each on-time delivery raises the tip multiplier by this, up to `streakMax`; a late one resets it. */
+  streakStep: number;
+  streakMax: number;
+}
 
 export interface ObjectiveData {
-  id: 'intro' | 'O1' | 'O2' | 'O3';
+  id: 'intro' | 'O1' | 'O2' | 'O3' | 'O4' | 'O5' | 'O6' | 'O7' | 'O8' | 'O9' | 'O10';
   name: string;
   /** What it teaches (shown in the debug table, used in docs). */
   teaches: string;
@@ -170,13 +216,19 @@ export interface ObjectiveData {
   bonus?: number;
   /** Most paid rides the objective can contain (pacing bound); default 1 when it has a ride. */
   ridesMax?: number;
+  /** Traffic cars in town while it runs (O6 on); free roam keeps the last value. Default 0. */
+  traffic?: number;
+  /** Rush hour rules (O8). */
+  rush?: RushRule;
+  /** The finale (O10): sunset light, confetti, the end-of-shift summary. */
+  finale?: boolean;
   steps: readonly StepData[];
 }
 
 const backToCab: Hint = { icon: '\u{1F695}', text: 'Back to the cab' };
 const LV0 = { engine: 0, turbo: 0, tires: 0 } as const;
 
-/** The sequence: intro, then O1–O3 (DESIGN §8–9). After the last one the town is free roam. */
+/** The sequence: intro, then O1–O10 (DESIGN §8–9). After the last one the town is free roam. */
 export const OBJECTIVES: readonly ObjectiveData[] = [
   {
     id: 'intro',
@@ -303,6 +355,227 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       { kind: 'gate', record: true, beatFrac: 0, hints: { drive: { icon: '\u{1F3C1}', text: 'Through the test gate' }, foot: backToCab } },
       { kind: 'buy', coupon: true, fallback: 'engine', hints: { drive: { icon: '\u{1F381}', text: 'Free upgrade!' }, foot: backToCab } },
       { kind: 'gate', record: false, beatFrac: 0.8, hints: { drive: { icon: '\u{1F3C1}', text: 'Beat {best} km/h' }, foot: backToCab } },
+    ],
+  },
+  {
+    id: 'O4',
+    name: 'Late for the Wedding',
+    teaches: 'Tips = speed: a draining tip meter, par time, shortcuts',
+    targetSec: 60,
+    rangeSec: [45, 75],
+    assist: 'shortRoute',
+    assistAt: null,
+    end: 'dropHere',
+    floor: true,
+    hailing: 2,
+    ride: { passenger: 'hurry', tipRule: 'hurry', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 33 } },
+    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    startToast: '\u{1F48D} Late for a wedding!',
+    bonus: 5,
+    steps: [
+      {
+        kind: 'ride',
+        hints: {
+          drive: { icon: '\u{1F48D}', text: 'Find the groom' },
+          boarding: { icon: '\u{1F48D}', text: 'Hop in!' },
+          riding: { icon: '⏱', text: 'Hurry! Cut corners' },
+          foot: backToCab,
+        },
+      },
+    ],
+  },
+  {
+    id: 'O5',
+    name: 'Thrill Seeker',
+    teaches: 'Drifting and the drift boost; the Brake/handbrake button (one-time hint)',
+    targetSec: 55,
+    rangeSec: [45, 70],
+    assist: 'brakeHint',
+    assistAt: null,
+    end: 'dropHere',
+    floor: true,
+    hailing: 2,
+    ride: { passenger: 'thrill', tipRule: 'thrill', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 29 } },
+    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    startToast: '\u{1F60E} A thrill seeker!',
+    bonus: 5,
+    steps: [
+      {
+        kind: 'ride',
+        hints: {
+          drive: { icon: '\u{1F60E}', text: 'Find the thrill seeker' },
+          boarding: { icon: '\u{1F60E}', text: 'Hop in!' },
+          // The one-time introduction of the Brake button (DESIGN §9 O5): only this ride shows it.
+          riding: { icon: '\u{1F6DE}', text: 'Hold BRAKE to drift' },
+          foot: backToCab,
+        },
+      },
+    ],
+  },
+  {
+    id: 'O6',
+    name: 'Handle With Care',
+    teaches: 'Smooth driving: bumps, hard brakes and swerves cost cake slices (tip); light traffic',
+    targetSec: 60,
+    rangeSec: [45, 75],
+    assist: 'protectCargo',
+    assistAt: null,
+    end: 'dropHere',
+    floor: true,
+    hailing: 2,
+    ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26 } },
+    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    startToast: '\u{1F382} Grandma has a cake!',
+    bonus: 5,
+    traffic: 6,
+    steps: [
+      {
+        kind: 'ride',
+        hints: {
+          drive: { icon: '\u{1F475}', text: 'Find grandma' },
+          boarding: { icon: '\u{1F382}', text: 'Hop in!' },
+          riding: { icon: '\u{1F382}', text: 'Gently! Cake aboard' },
+          foot: backToCab,
+        },
+      },
+    ],
+  },
+  {
+    id: 'O7',
+    name: 'Make It Yours',
+    teaches: 'Spending choice (an upgrade or a paint), then a showcase drive to the seafront',
+    targetSec: 40,
+    rangeSec: [30, 50],
+    assist: 'highlightShop',
+    assistAt: null,
+    end: 'maybeLater',
+    floor: true,
+    hailing: 0,
+    ride: {
+      passenger: 'photographer',
+      tipRule: 'regular',
+      spawnAt: 'photographer',
+      spawnMin: 0,
+      spawnMax: 0,
+      // A short drive to a photo spot on the seafront, grown so the whole objective takes ≥ 30 s flat out.
+      dest: { kind: 'duration', fastestSec: 15, endNear: 'seafront', fillToSec: 31 },
+    },
+    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    startToast: '\u{1F3A8} Make it yours!',
+    traffic: 6,
+    steps: [
+      {
+        kind: 'buy',
+        coupon: false,
+        couponIfBroke: true,
+        paint: true,
+        fallback: 'engine',
+        hints: { drive: { icon: '\u{1F3A8}', text: 'Treat your cab' }, foot: backToCab },
+      },
+      {
+        kind: 'ride',
+        hints: {
+          drive: { icon: '\u{1F4F8}', text: 'Pick up the photographer' },
+          boarding: { icon: '\u{1F4F8}', text: 'Hop in!' },
+          riding: { icon: '\u{1F4F8}', text: 'Photo by the sea' },
+          foot: backToCab,
+        },
+      },
+    ],
+  },
+  {
+    id: 'O8',
+    name: 'Rush Hour',
+    teaches: 'Loop efficiency: chain short fares; on-time drops grow a tip streak',
+    targetSec: 90,
+    rangeSec: [85, 91],
+    assist: 'lastCall',
+    assistAt: 80,
+    end: 'buzzer',
+    // Fixed length: the buzzer ends it at 90 s (DESIGN §9), so it needs no floor.
+    floor: false,
+    hailing: 3,
+    ride: { passenger: 'regular', tipRule: 'regular', pickupSec: [2, 5], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 9 } },
+    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    startToast: '⏰ Rush hour! 90 seconds',
+    ridesMax: 8,
+    rush: { goal: 60, bonusMax: 30, streakStep: 0.5, streakMax: 3 },
+    traffic: 6,
+    steps: [
+      {
+        kind: 'ride',
+        chain: true,
+        hints: {
+          drive: { icon: '⏰', text: 'Grab the next fare' },
+          boarding: { icon: '⏰', text: 'Hop in!' },
+          riding: { icon: '⏰', text: 'Quick, drop off!' },
+          foot: backToCab,
+        },
+      },
+    ],
+  },
+  {
+    id: 'O9',
+    name: 'Carpool',
+    teaches: 'Multi-stop routing: two friends, two stops, you pick the order',
+    targetSec: 75,
+    rangeSec: [60, 90],
+    assist: 'nearerStop',
+    assistAt: null,
+    end: 'dropHere',
+    floor: true,
+    hailing: 2,
+    ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [8, 14], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26, stops: 2 } },
+    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    startToast: '\u{1F46F} Two friends, two stops',
+    bonus: 10,
+    traffic: 6,
+    steps: [
+      {
+        kind: 'ride',
+        hints: {
+          drive: { icon: '\u{1F46F}', text: 'Find the friends' },
+          boarding: { icon: '\u{1F46F}', text: 'Hop in!' },
+          riding: { icon: '\u{1F9ED}', text: 'Pick your order' },
+          foot: backToCab,
+        },
+      },
+    ],
+  },
+  {
+    id: 'O10',
+    name: 'The Big Fare',
+    teaches: 'Mastery: a VIP across town to the harbour at sunset (speed, drift and care)',
+    targetSec: 75,
+    rangeSec: [60, 90],
+    assist: 'shortRoute',
+    assistAt: null,
+    end: 'dropHere',
+    floor: true,
+    hailing: 1,
+    ride: {
+      passenger: 'vip',
+      tipRule: 'vip',
+      pickupSec: [6, 12],
+      spawnMin: 0,
+      spawnMax: 0,
+      dest: { kind: 'duration', fastestSec: 42, endNear: 'seafront' },
+    },
+    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    startToast: '\u{1F3A9} The Big Fare!',
+    bonus: 20,
+    traffic: 6,
+    finale: true,
+    steps: [
+      {
+        kind: 'ride',
+        hints: {
+          drive: { icon: '\u{1F3A9}', text: 'Find the VIP' },
+          boarding: { icon: '\u{1F3A9}', text: 'Hop in!' },
+          riding: { icon: '\u{1F305}', text: 'To the harbour!' },
+          foot: backToCab,
+        },
+      },
     ],
   },
 ];

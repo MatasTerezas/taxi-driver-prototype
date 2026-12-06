@@ -85,7 +85,8 @@ describe('objective data (R4, DESIGN §8–9)', () => {
       expect(o.name.length).toBeGreaterThan(0);
       expect(o.steps.length).toBeGreaterThan(0);
       expect(o.rangeSec[0]).toBeGreaterThanOrEqual(o.id === 'intro' ? 0 : 30);
-      expect(o.rangeSec[1]).toBeLessThanOrEqual(o.id === 'intro' ? 60 : 90);
+      // O8's buzzer ends it at 90 s exactly; a frame over still counts as in range.
+      expect(o.rangeSec[1]).toBeLessThanOrEqual(o.id === 'intro' ? 60 : o.end === 'buzzer' ? 91 : 90);
       expect(o.targetSec).toBeGreaterThanOrEqual(o.rangeSec[0]);
       expect(o.targetSec).toBeLessThanOrEqual(o.rangeSec[1]);
       for (const s of o.steps) {
@@ -292,9 +293,14 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
     }
   });
 
-  it('every objective has a floor model, and it is ≥ 30 s (O4–O10 are checked the same way as they land)', () => {
+  it('every objective has a floor model, and it is ≥ 30 s (O8 is a fixed 90 s)', () => {
     for (const o of OBJECTIVES) {
       if (o.id === 'intro') continue;
+      if (o.end === 'buzzer') {
+        // Fixed length: it can't end before the buzzer (no step completes it).
+        expect(o.steps.every((s) => s.kind === 'ride' && s.chain)).toBe(true);
+        continue;
+      }
       expect(o.floor, `${o.id} declares a floor`).toBe(true);
       if (o.ride) expect(rideFloorSec(o.ride, floorTuning(o)), o.id).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
     }
@@ -419,15 +425,24 @@ describe('objective runner: every step has an exit (DESIGN §10)', () => {
     expect(g.mode).toBe('drive');
     expect(g.rides.wallet.money).toBeGreaterThan(money);
 
-    // O3 idle: the coupon's free upgrade is applied, the gate counts as passed, then free roam.
+    // O3 idle: the coupon's free upgrade is applied, the gate counts as passed.
     runFor(g, 91);
-    expect(r.current).toBeNull();
+    expect(r.current?.id).toBe('O4');
     expect(g.garage.state.levels.engine).toBe(1);
+
+    // O4–O10 idle: each ends on its own by 90 s (graceful end or O8's buzzer), never stuck.
+    for (const id of ['O4', 'O5', 'O6', 'O7', 'O8', 'O9', 'O10']) {
+      expect(r.current?.id).toBe(id);
+      runFor(g, 91);
+    }
+    expect(r.current).toBeNull();
     expect(g.progress.objective).toBe(OBJECTIVES.length);
-    expect(r.log.run.rows.map((x) => x.id)).toEqual(['intro', 'O1', 'O2', 'O3']);
-    expect(r.log.run.rows.every((x) => x.end !== null)).toBe(true);
-    // Free roam restores the normal ride settings.
+    expect(r.log.run.rows.map((x) => x.id)).toEqual(OBJECTIVES.map((o) => o.id));
+    expect(r.log.run.rows.every((x) => x.end !== null && x.active <= 91)).toBe(true);
+    // The finale's summary card, then free roam with the normal ride settings and the evening light.
+    expect(r.endCard[0]).toContain('Shift complete');
     expect(g.rides.plan.hailCap).toBe(ridesTuning.maxHailing);
+    expect(r.sunset).toBe(1);
   });
 
   it('intro: driving the coin trail collects all five coins, also those past the end of the coin step', () => {
@@ -478,7 +493,7 @@ describe('objective runner: every step has an exit (DESIGN §10)', () => {
     cross(5);
     expect(r.stepData?.kind).toBe('gate');
     cross(r.gateBest + 2);
-    expect(r.current).toBeNull();
+    expect(r.current?.id).toBe('O4');
   });
 
   it('a reload resumes the saved objective; index 0 restarts the intro with a new timing run', () => {
@@ -489,5 +504,167 @@ describe('objective runner: every step has an exit (DESIGN §10)', () => {
     r.start(0);
     expect(r.current?.id).toBe('intro');
     expect(r.log.run.rows).toHaveLength(1);
+  });
+});
+
+describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data says', () => {
+  // O1's direct rides are checked per offered pickup above (its spawn filters them); O8's are fixed-clock.
+  const sized = OBJECTIVES.filter((o) => o.ride?.dest.kind === 'duration' && !o.ride.dest.direct && o.end !== 'buzzer');
+
+  it('every sized ride is long enough from every pickup, at Lv0 and at its max engine (carpool: the shorter order)', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    for (const o of sized) {
+      const dest = o.ride?.dest;
+      if (dest?.kind !== 'duration') continue;
+      for (const engine of [0, o.maxLevels.engine]) {
+        const meters = planFor(g, o, engine);
+        let short = 0;
+        for (let i = 0; i < g.rides.spots.length; i++) {
+          g.rides.planFrom(i);
+          const legs = g.rides.viaCount + (dest.stops ?? 1);
+          const driven = g.rides.routeMeters - legs * TILE_SIZE;
+          if (driven < meters) short++;
+          if (dest.endNear) {
+            const s = g.rides.spots[g.rides.dest];
+            expect(s && r.areaSteps(dest.endNear, s.roadIndex), `${o.id} ends on the ${dest.endNear}`).toBe(0);
+          }
+          if ((dest.stops ?? 1) > 1) expect(g.rides.dest2, `${o.id} has a second stop`).toBeGreaterThanOrEqual(0);
+        }
+        expect(short, `${o.id} engine Lv${engine}: ${short} pickups get a short ride`).toBe(0);
+      }
+    }
+    // Carpool plans pairs over every spot (~460²) per pickup: slow on purpose, so a minute is allowed.
+  }, 60_000);
+
+  it('carpool: either stop first; the first pays half and turns the route on; one ride counted', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O9'));
+    g.mode = 'drive';
+    runFor(g, 3);
+    const p = g.rides.passengers.find((q) => q.state === 'hailing');
+    expect(p?.group).toBe(2);
+    g.car.teleport(p?.x ?? 0, p?.z ?? 0, 0);
+    runFor(g, 3);
+    expect(g.rides.phase).toBe('riding');
+    expect(g.rides.guide).toBe(false);
+    const fare = g.rides.tip.fare;
+    const second = g.rides.dest2Spot;
+    const rides = g.rides.wallet.ridesDone;
+    const money = g.rides.wallet.money;
+    // Stop at the *second* stop first: the choice is the player's.
+    g.car.teleport(second?.zoneX ?? 0, second?.zoneZ ?? 0, 0);
+    let first = false;
+    for (let i = 0; i < 30; i++) {
+      g.step(IDLE, DT);
+      first ||= g.rides.events.firstStop;
+      g.consumeEvents();
+      g.rides.consumeEvents();
+    }
+    expect(first).toBe(true);
+    expect(g.rides.wallet.money - money).toBeGreaterThanOrEqual(Math.floor(fare / 2));
+    expect(g.rides.wallet.ridesDone).toBe(rides);
+    expect(g.rides.guide).toBe(true);
+    expect(g.rides.dest2).toBe(-1);
+    const last = g.rides.destSpot;
+    g.car.teleport(last?.zoneX ?? 0, last?.zoneZ ?? 0, 0);
+    runFor(g, 0.5);
+    expect(g.rides.wallet.ridesDone).toBe(rides + 1);
+    expect(g.rides.wallet.money - money).toBeGreaterThanOrEqual(fare);
+    expect(r.current?.id).toBe('O10');
+  });
+
+  it('O8: on-time drops grow the streak; the buzzer pays a ride in progress pro rata, then the bonus', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O8'));
+    g.mode = 'drive';
+    const deliver = (): void => {
+      runFor(g, 1.2);
+      const p = g.rides.passengers.find((q) => q.state === 'hailing');
+      g.car.teleport(p?.x ?? 0, p?.z ?? 0, 0);
+      runFor(g, 2.5);
+      expect(g.rides.phase).toBe('riding');
+    };
+    deliver();
+    const d = g.rides.destSpot;
+    g.car.teleport(d?.zoneX ?? 0, d?.zoneZ ?? 0, 0);
+    runFor(g, 0.5);
+    expect(g.rides.lastOnTime).toBe(true);
+    expect(r.streak).toBe(1.5);
+    expect(g.rides.plan.tipMult).toBe(1.5);
+    expect(r.countdown).toBeLessThan(90);
+    // A ride under way when the clock runs out: part of the fare, never nothing, never the whole.
+    deliver();
+    const fare = g.rides.tip.fare;
+    const money = g.rides.wallet.money;
+    runFor(g, 90 - r.time + 0.1);
+    expect(r.current?.id).toBe('O9');
+    const paid = g.rides.wallet.money - money;
+    expect(paid).toBeGreaterThan(0);
+    expect(paid).toBeLessThan(fare + 60);
+    expect(r.log.run.rows.at(-1)?.active).toBeLessThanOrEqual(91);
+  });
+
+  it('O7: a paint counts as the choice; the photographer then waits by the garage; broke players get a free level', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    g.rides.wallet.money = 0;
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O7'));
+    expect(g.garage.state.coupons).toBe(1);
+    expect(g.rides.hailingCount).toBe(0);
+    g.garage.state.coupons = 0;
+    g.rides.wallet.money = 100;
+    const paint = g.garage.state.paint;
+    const other = ['mint', 'coral', 'sky', 'lilac'].find((id) => g.choosePaint(id) === 'bought');
+    expect(other).toBeTruthy();
+    expect(g.garage.state.paint).not.toBe(paint);
+    runFor(g, 0.1);
+    expect(r.stepData?.kind).toBe('ride');
+    runFor(g, 0.1);
+    const p = g.rides.passengers.find((q) => q.state === 'hailing');
+    expect(p?.kind).toBe('photographer');
+    expect(Math.hypot((p?.x ?? 0) - px(r, 'photographer'), (p?.z ?? 0) - pz(r, 'photographer'))).toBeLessThan(6);
+  });
+
+  it('traffic: cars keep moving, yield and respawn instead of blocking; a contact shoves the cab and counts as a bump', () => {
+    const g = makeGame();
+    g.traffic.target = 6;
+    g.mode = 'drive';
+    runFor(g, 5);
+    expect(g.traffic.activeCount).toBe(6);
+    // Park the cab across a lane in front of a traffic car: it stops, then reappears elsewhere.
+    const c = g.traffic.cars.find((q) => q.active);
+    if (!c) throw new Error('no traffic');
+    g.car.teleport(c.x + Math.sin(c.yaw) * 5, c.z + Math.cos(c.yaw) * 5, 0);
+    const x0 = c.x;
+    const z0 = c.z;
+    runFor(g, 6);
+    expect(Math.hypot(c.x - x0, c.z - z0)).toBeGreaterThan(20);
+    // Drive into one: shoved out, a bump for the tip rules.
+    const d = g.traffic.cars.find((q) => q.active);
+    if (!d) throw new Error('no traffic');
+    // Rear-end it in its own lane (it waits there).
+    const fx = Math.sin(d.yaw);
+    const fz = Math.cos(d.yaw);
+    d.wait = 5;
+    g.car.teleport(d.x - fx * 4.5, d.z - fz * 4.5, d.yaw);
+    g.car.vx = fx * 8;
+    g.car.vz = fz * 8;
+    let bump = 0;
+    for (let i = 0; i < 20; i++) {
+      g.step({ dirX: fx, dirZ: fz, magnitude: 1, brake: false, exit: false }, DT);
+      bump = Math.max(bump, g.signals.bump);
+      g.consumeEvents();
+    }
+    expect(bump).toBeGreaterThan(0);
+    // A minute of traffic never leaves a car held up for long.
+    let maxHeld = 0;
+    for (let i = 0; i < 3600; i++) {
+      g.step(IDLE, DT);
+      for (const q of g.traffic.cars) if (q.active) maxHeld = Math.max(maxHeld, q.held);
+    }
+    expect(maxHeld).toBeLessThanOrEqual(4.1);
   });
 });

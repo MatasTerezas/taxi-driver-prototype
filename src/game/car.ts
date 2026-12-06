@@ -91,6 +91,23 @@ export class Car {
     this.drifting = this.sliding = this.handbrakeStopping = this.reversing = false;
   }
 
+  /**
+   * A soft shove out of another body (traffic, DESIGN §9 O6): moved out by `depth` along (nx, nz), the speed
+   * into it bounced off like a wall, and recorded as a bump. Never a dead stop.
+   */
+  pushOut(nx: number, nz: number, depth: number, relSpeed: number): void {
+    const t = this.t;
+    this.x += nx * depth;
+    this.z += nz * depth;
+    const vn = this.vx * nx + this.vz * nz;
+    if (vn < 0) {
+      this.vx -= vn * (1 + t.restitution) * nx;
+      this.vz -= vn * (1 + t.restitution) * nz;
+    }
+    if (relSpeed >= t.bumpMinSpeed) this.bumpSpeed = Math.max(this.bumpSpeed, relSpeed);
+    this.speed = Math.hypot(this.vx, this.vz);
+  }
+
   clearEvents(): void {
     this.bumpSpeed = 0;
     this.boostGiven = 0;

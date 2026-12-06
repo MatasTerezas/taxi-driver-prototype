@@ -30,13 +30,16 @@ interface SaveData {
   paintsOwned: string[];
   coupons: number;
   objective: number;
+  /** Lifetime totals for the end-of-shift summary (phase 6; older saves read as 0). */
+  earned?: number;
+  tips?: number;
 }
 
 /** Highest objective index a save may hold (all built objectives done). */
 export const MAX_OBJECTIVE = 99;
 
 export function newProgress(): Progress {
-  return { wallet: { money: 0, ridesDone: 0 }, garage: newGarageState(), objective: 0 };
+  return { wallet: { money: 0, ridesDone: 0, earned: 0, tips: 0 }, garage: newGarageState(), objective: 0 };
 }
 
 /**
@@ -77,6 +80,8 @@ export function parseSave(raw: unknown): Progress {
   if (d.v !== 1 && d.v !== 2 && d.v !== 3) return p;
   p.wallet.money = count(d.money);
   p.wallet.ridesDone = count(d.ridesDone);
+  p.wallet.earned = count(d.earned);
+  p.wallet.tips = count(d.tips);
   if (d.v === 1 || d.v === 2) {
     p.wallet.money += oldRefund(d.v, d.levels);
   } else {
@@ -102,6 +107,8 @@ export function serialize(p: Progress): string {
     paintsOwned: [...p.garage.paintsOwned],
     coupons: p.garage.coupons,
     objective: p.objective,
+    earned: p.wallet.earned,
+    tips: p.wallet.tips,
   };
   return JSON.stringify(data);
 }
@@ -149,6 +156,8 @@ export function browserStorage(): StorageLike | null {
 export function assignProgress(target: Progress, from: Progress): void {
   target.wallet.money = from.wallet.money;
   target.wallet.ridesDone = from.wallet.ridesDone;
+  target.wallet.earned = from.wallet.earned;
+  target.wallet.tips = from.wallet.tips;
   Object.assign(target.garage.levels, from.garage.levels);
   target.garage.paint = from.garage.paint;
   target.garage.paintsOwned.length = 0;

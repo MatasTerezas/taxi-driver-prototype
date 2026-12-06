@@ -1,4 +1,5 @@
 import {
+  AREAS,
   FREE_ROAM_CARD,
   gateTuning,
   INTRO_COINS,
@@ -8,6 +9,7 @@ import {
   PLACES,
   type Hint,
   type ObjectiveData,
+  type AreaId,
   type PlaceId,
   type RideRule,
   type StepData,
@@ -61,8 +63,12 @@ export interface ObjectiveEvents {
   assist: boolean;
   /** The cab or driver jumped (graceful end): snap the camera, fade. */
   teleport: boolean;
-  /** A speed-trap pass counted (the trap flashes). */
+  /** A test-drive gate pass counted (the gate flashes). */
   gate: boolean;
+  /** The finale was delivered: confetti (O10). */
+  confetti: boolean;
+  /** The buzzer sounded (O8). */
+  buzzer: boolean;
 }
 
 const NEUTRAL_INPUT: InputState = { dirX: 0, dirZ: -1, magnitude: 0, brake: false, exit: false };
@@ -123,7 +129,14 @@ export class ObjectiveRunner {
     assist: false,
     teleport: false,
     gate: false,
+    confetti: false,
+    buzzer: false,
   };
+  /** O8: the tip multiplier now (1 = no streak), and seconds left on the clock (-1 when no clock runs). */
+  streak = 1;
+  countdown = -1;
+  /** The card shown when the objectives are done: the end-of-shift summary after the finale. */
+  endCard: readonly string[] = FREE_ROAM_CARD;
 
   /** Park footprint (from the map) and the road distance field from its kerbs. */
   private readonly parkMinX: number;
@@ -131,7 +144,13 @@ export class ObjectiveRunner {
   private readonly parkMinZ: number;
   private readonly parkMaxZ: number;
   private readonly parkField: Int16Array;
+  /** Road distance fields from each area's road tiles (ride end areas, O7 and O10). */
+  private readonly areaFields = new Map<AreaId, Int16Array>();
   private assisted = false;
+  private ridesSeen = 0;
+  private earnedAtStart = 0;
+  private paintAtStep = '';
+  private paintsAtStep = 0;
   private coinsLeft = 0;
   private stepIdle = 0;
   private ridesAtStep = 0;
@@ -185,6 +204,30 @@ export class ObjectiveRunner {
     }
     this.gateX = this.placeX('speedGate');
     this.gateZ = this.placeZ('speedGate');
+    for (const id of Object.keys(AREAS) as AreaId[]) {
+      const a = AREAS[id];
+      const tiles: number[] = [];
+      for (let row = a.row0; row <= a.row1; row++) for (let col = a.col0; col <= a.col1; col++) if (g.isRoad(col, row)) tiles.push(game.graph.index(col, row));
+      const field = game.graph.makeField();
+      game.graph.distancesFromMany(tiles, field);
+      this.areaFields.set(id, field);
+    }
+  }
+
+  /** Road steps from an area's road to a road tile (tests). */
+  areaSteps(id: AreaId, roadIndex: number): number {
+    return this.areaFields.get(id)?.[roadIndex] ?? -1;
+  }
+
+  /**
+   * Light for the views (DESIGN §9 O10): 0 = day; the finale's sky turns to sunset over its first seconds and
+   * the town stays golden in free roam after it.
+   */
+  get sunset(): number {
+    const fin = OBJECTIVES.findIndex((o) => o.finale);
+    if (fin < 0 || this.index < fin) return 0;
+    if (this.index > fin) return 1;
+    return Math.min(1, this.time / 20);
   }
 
   /** Road tiles from the park's kerbs to a road tile (for tests and the floor check). */
@@ -239,7 +282,7 @@ export class ObjectiveRunner {
 
   consumeEvents(): void {
     const e = this.events;
-    e.started = e.completed = e.unlocked = e.nudge = e.assist = e.teleport = e.gate = false;
+    e.started = e.completed = e.unlocked = e.nudge = e.assist = e.teleport = e.gate = e.confetti = e.buzzer = false;
     e.toast = e.pop = null;
     e.card = null;
     e.paid = 0;
@@ -261,6 +304,9 @@ export class ObjectiveRunner {
       this.stepIdle = 0;
     }
     if (data.ride) this.sizeRide(data.ride);
+    this.trackRides(data);
+    // Assists that change a ride keep applying to a ride that starts after them (DESIGN §9 table).
+    if (this.assisted) this.keepAssist(data);
 
     const assistAt = data.assistAt ?? objectiveTiming.assistSec;
     if (data.assist && !this.assisted && this.time >= assistAt) {
@@ -299,7 +345,9 @@ export class ObjectiveRunner {
   private sizeRide(ride: RideRule): void {
     const plan = this.game.rides.plan;
     const v = this.game.carTuning.maxSpeed;
-    if (ride.dest.kind === 'duration') plan.destMeters = ride.dest.fastestSec * v;
+    const d = ride.dest;
+    // O7 grows its showcase so the whole objective reaches `fillToSec` flat out, wherever the shop stop was.
+    if (d.kind === 'duration') plan.destMeters = Math.max(d.fastestSec, (d.fillToSec ?? 0) - this.time) * v;
     plan.pickupRoadMin = ride.pickupSec ? ride.pickupSec[0] * v : 0;
     plan.pickupRoadMax = ride.pickupSec ? ride.pickupSec[1] * v : 0;
   }
@@ -318,8 +366,14 @@ export class ObjectiveRunner {
     this.gateBest = 0;
     this.coinLive.fill(0);
     this.coinsLeft = 0;
+    this.streak = 1;
+    this.countdown = -1;
+    this.ridesSeen = g.rides.wallet.ridesDone;
+    this.earnedAtStart = g.rides.wallet.earned;
     const d = this.data;
     const plan = g.rides.plan;
+    // Traffic from O6 on (DESIGN §9); free roam keeps the last objective's.
+    g.traffic.target = d ? (d.traffic ?? 0) : (OBJECTIVES[OBJECTIVES.length - 1]?.traffic ?? 0);
     if (!d) {
       g.rides.resetPlan();
       this.glide = -1;
@@ -331,9 +385,15 @@ export class ObjectiveRunner {
     this.log.begin(d.id, d.name, d.targetSec, d.rangeSec[0], d.rangeSec[1]);
     plan.hailCap = d.hailing;
     plan.dropScale = 1;
+    plan.tipMult = 1;
+    plan.stops = 1;
+    plan.nearField = null;
+    plan.kind = 'regular';
+    if (d.hailing === 0) g.rides.clearHailing();
     const ride = d.ride;
     if (ride) {
       g.rides.tipRule = ride.tipRule;
+      plan.kind = ride.passenger;
       plan.spawnMin = ride.spawnMin;
       plan.spawnMax = ride.spawnMax;
       if (ride.dest.kind === 'place') {
@@ -347,9 +407,15 @@ export class ObjectiveRunner {
         const far = ride.dest.farFromParkMeters ?? 0;
         plan.avoidField = far > 0 ? this.parkField : null;
         plan.avoidMinSteps = Math.ceil(far / g.grid.tileSize);
+        plan.stops = ride.dest.stops ?? 1;
+        plan.nearField = ride.dest.endNear ? (this.areaFields.get(ride.dest.endNear) ?? null) : null;
+        plan.nearMaxSteps = 0;
       }
       this.sizeRide(ride);
-      if (ride.spawnAt && g.rides.phase === 'search') {
+      // A scripted passenger waits from the start (intro), unless a shop step comes first (O7: after buying).
+      const firstBuy = d.steps.findIndex((s) => s.kind === 'buy');
+      const firstRide = d.steps.findIndex((s) => s.kind === 'ride' || s.kind === 'coins');
+      if (ride.spawnAt && g.rides.phase === 'search' && (firstBuy < 0 || firstBuy > firstRide)) {
         g.rides.spawnAt(g.rides.nearestSpot(this.placeX(ride.spawnAt), this.placeZ(ride.spawnAt)));
       }
     } else {
@@ -357,7 +423,6 @@ export class ObjectiveRunner {
       plan.avoidField = null;
       plan.directOnly = false;
       plan.pickupRoadMin = plan.pickupRoadMax = 0;
-      if (d.hailing === 0) g.rides.clearHailing();
     }
     if (d.id === 'intro') {
       for (let i = 0; i < this.coinLive.length; i++) this.coinLive[i] = 1;
@@ -382,11 +447,15 @@ export class ObjectiveRunner {
     this.stepIdle = 0;
     this.ridesAtStep = g.rides.wallet.ridesDone;
     this.levelsAtStep = this.levelSum();
+    this.paintAtStep = g.garage.state.paint;
+    this.paintsAtStep = g.garage.state.paintsOwned.length;
     const s = this.stepData;
     this.inputLocked = s?.kind === 'glide';
     this.glide = s?.kind === 'glide' ? 0 : -1;
     this.wantsGarage = s?.kind === 'buy';
     if (s?.kind === 'buy' && s.coupon && g.garage.state.coupons === 0) g.garage.grantCoupon();
+    // O7 is a choice, never a dead end: with nothing affordable, the garage offers a free level.
+    if (s?.kind === 'buy' && s.couponIfBroke && g.garage.state.coupons === 0 && !this.canAffordAnything()) g.garage.grantCoupon();
     if (s?.kind === 'card') this.events.card = s.lines;
     this.refreshHint();
     this.refreshMarkers();
@@ -401,8 +470,28 @@ export class ObjectiveRunner {
   }
 
   private complete(graceful: boolean): void {
+    const d = this.data;
+    if (d?.bonus) {
+      this.pay(d.bonus);
+      this.game.rides.wallet.earned += d.bonus;
+      this.events.pop = `+$${d.bonus} bonus!`;
+      this.events.popX = this.game.car.x;
+      this.events.popZ = this.game.car.z;
+    }
     this.log.finish({ graceful });
+    if (d?.finale) {
+      this.events.confetti = true;
+      this.endCard = this.summary();
+    }
     this.next();
+  }
+
+  /** End-of-shift summary (DESIGN §9 O10): earnings, rides, tips and active time of the whole shift. */
+  private summary(): readonly string[] {
+    const w = this.game.rides.wallet;
+    const sec = Math.round(this.log.total);
+    const time = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    return ['\u{1F305} Shift complete!', `Earned $${w.earned}`, `${w.ridesDone} rides · $${w.tips} in tips`, `Shift time ${time}`];
   }
 
   private next(): void {
@@ -410,7 +499,28 @@ export class ObjectiveRunner {
     this.events.completed = true;
     this.game.progress.objective = this.index + 1;
     this.begin(this.index + 1);
-    if (!this.data) this.events.card = FREE_ROAM_CARD;
+    if (!this.data) this.events.card = this.endCard;
+  }
+
+  /** O8 streak and the countdown; rides delivered since the last step. */
+  private trackRides(d: ObjectiveData): void {
+    const r = this.game.rides;
+    const rush = d.rush;
+    this.countdown = rush ? Math.max(0, objectiveTiming.endSec - this.time) : -1;
+    if (r.wallet.ridesDone === this.ridesSeen) return;
+    this.ridesSeen = r.wallet.ridesDone;
+    if (!rush) return;
+    const before = this.streak;
+    this.streak = r.lastOnTime ? Math.min(rush.streakMax, this.streak + rush.streakStep) : 1;
+    r.plan.tipMult = this.streak;
+    if (this.streak > before) this.events.toast = `\u{1F525} Streak ×${this.streak}!`;
+  }
+
+  private canAffordAnything(): boolean {
+    const g = this.game.garage;
+    const money = this.game.rides.wallet.money;
+    for (const id of UPGRADE_IDS) if (g.upgradeOffer(id, money) === 'buy') return true;
+    return false;
   }
 
   // --- Steps ---
@@ -432,7 +542,7 @@ export class ObjectiveRunner {
         return r || (driving && this.dist2(c.x, c.z, this.placeX(s.untilNear), this.placeZ(s.untilNear)) <= s.nearRadius ** 2);
       }
       case 'ride':
-        return g.rides.wallet.ridesDone > this.ridesAtStep;
+        return !s.chain && g.rides.wallet.ridesDone > this.ridesAtStep;
       case 'reachOwner': {
         const o = this.owner;
         if (g.mode !== 'foot' || this.dist2(g.walker.x, g.walker.z, o.x, o.z) > s.reachRadius ** 2) return false;
@@ -441,8 +551,11 @@ export class ObjectiveRunner {
       }
       case 'gate':
         return driving && this.gatePass(s.record, s.beatFrac);
-      case 'buy':
-        return this.levelSum() > this.levelsAtStep;
+      case 'buy': {
+        if (this.levelSum() > this.levelsAtStep) return true;
+        const gs = g.garage.state;
+        return !!s.paint && (gs.paint !== this.paintAtStep || gs.paintsOwned.length > this.paintsAtStep);
+      }
     }
     return false;
   }
@@ -544,9 +657,44 @@ export class ObjectiveRunner {
         if (d.assist === 'introHelp') r.plan.dropScale = ridesTuning.assistDropScale;
         break;
       }
+      case 'brakeHint':
+        this.events.toast = '\u{1F6DE} Hold BRAKE in the turn';
+        break;
+      case 'lastCall':
+        // "Last call!" (O8): a passenger right next to the cab, so the final seconds still pay.
+        if (r.phase === 'search' && g.mode === 'drive') {
+          if (r.hailingCount === 0) r.spawnNow(c);
+          r.bringPassengerNear(c, c.x + Math.sin(c.yaw) * 14, c.z + Math.cos(c.yaw) * 14);
+        }
+        this.events.toast = '\u{1F514} Last call!';
+        break;
+      case 'shortRoute':
+      case 'protectCargo':
+        r.plan.dropScale = ridesTuning.assistDropScale;
+        break;
+      case 'nearerStop':
       case 'ownerWalks':
       case 'highlightShop':
       case null:
+        break;
+    }
+    this.keepAssist(d);
+  }
+
+  /** The parts of an assist that act on the ride in progress, every step after it fired. */
+  private keepAssist(d: ObjectiveData): void {
+    const r = this.game.rides;
+    switch (d.assist) {
+      case 'shortRoute':
+        r.dropCheckpoints();
+        break;
+      case 'protectCargo':
+        r.tip.protect = true;
+        break;
+      case 'nearerStop':
+        r.guideNearerStop();
+        break;
+      default:
         break;
     }
   }
@@ -565,6 +713,29 @@ export class ObjectiveRunner {
           this.events.teleport = true;
         }
         this.events.toast = 'Got it, thanks!';
+        break;
+      case 'buzzer': {
+        // O8's normal end (DESIGN §9): a ride in progress pays pro rata, then the bonus for the earnings.
+        const rush = d.rush;
+        if (g.rides.phase !== 'search') g.rides.completeProRata(g.car);
+        const earned = g.rides.wallet.earned - this.earnedAtStart;
+        const bonus = rush ? Math.round(rush.bonusMax * Math.min(1, earned / rush.goal)) : 0;
+        if (bonus > 0) {
+          this.pay(bonus);
+          g.rides.wallet.earned += bonus;
+        }
+        this.events.buzzer = true;
+        this.events.toast = bonus > 0 ? `⏰ Time! $${earned} earned, +$${bonus} bonus` : '⏰ Time!';
+        break;
+      }
+      case 'maybeLater':
+        if (g.rides.phase !== 'search') {
+          g.rides.skipRide(g.car);
+          this.events.toast = 'Great shot!';
+        } else {
+          g.rides.clearHailing();
+          this.events.toast = 'Maybe later!';
+        }
         break;
       case 'freeUpgrade': {
         // Nothing bought yet (the buy step hasn't finished): the coupon's level is applied for free.

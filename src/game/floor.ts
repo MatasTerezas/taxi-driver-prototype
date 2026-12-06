@@ -45,5 +45,8 @@ export function rideFloorSec(ride: RideRule, f: FloorTuning): number {
   const drive = ride.dest.kind === 'duration' ? ride.dest.fastestSec : 0;
   const stops = ride.dest.kind === 'duration' ? (ride.dest.stops ?? 1) : 1;
   const stop = f.rides.stopConfirmTime;
-  return pickup + boardSec(f) + f.best.accelTau + drive + stops * stop + (stops - 1) * f.best.accelTau;
+  const core = pickup + boardSec(f) + f.best.accelTau + drive + stops * stop + (stops - 1) * f.best.accelTau;
+  // A ride grown to fill the objective (O7) ends no sooner than `fillToSec` after the objective started.
+  const fill = ride.dest.kind === 'duration' && ride.dest.fillToSec ? ride.dest.fillToSec + stop : 0;
+  return Math.max(core, fill);
 }
