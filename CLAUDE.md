@@ -24,6 +24,7 @@ so prefer the simplest thing that plays well.
 - `docs/DESIGN.md` is approved in full (v0.7, 2026-12-05). Objectives stay data-driven (timings, assists and buzzers in data files).
 - No commits or pushes unless asked. Never commit secrets: API keys (e.g. Blender MCP integrations) live in env vars or Blender preferences, never in the repo.
 - New dependency → one line saying why, in the prompt log or the handoff.
+- Stop every dev/preview server and background process you start before you finish a turn, and verify nothing is left listening on ports 5173/4173 (a leftover Vite process blocked the user's phone test).
 
 ## Communication
 - English, short. Result first, then details.

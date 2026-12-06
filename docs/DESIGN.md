@@ -191,8 +191,8 @@ In order of impact:
 
 - **Felt, not just a number (Vitest):** every Engine level adds ≥ 8 km/h; every Turbo level reaches full speed ≥ 0.25 s sooner; every Tires level corners tighter at the cab's own top speed (Engine Lv0, 3 and 5). The panel shows "now → next" numbers from the live tuning: top km/h, seconds to full speed, % tighter turns (simulated with the real controller) and drift boost.
 - **Panel:** each row shows its level as pips (●●●○○ out of 5), MAX when done.
-- **Prices rise gently, scale from fares:** level n costs `priceLv1Rides × priceGrowth^(n−1)` typical rides (fare at mid ride length + the regular tip's start ≈ $22), rounded to $5. With 1.8 rides and ×1.1: **$40 / $45 / $50 / $55 / $60**, the same curve for all three. Paint = 1 ride = $20. Changing the fare formula moves every price with it.
-- **Pacing (phase 5 target, locked by a test in `garage.test.ts`):** maxing all 15 levels costs $750 = **~34 typical rides** (target 30–35). The ~20 objective rides (~$440) buy **9 levels** cheapest-first from ride money alone (target 8–9); the O3 coupon adds one and objective bonuses (O4+) a little more, so a player ends the objectives at ~10 of 15 levels, with the rest left for free roam. Prices are nearly flat on purpose: 9 of 15 levels from 20 of ~34 rides leaves no room for a steep curve.
+- **Prices rise gently, scale from fares:** level n costs `priceLv1Rides × priceGrowth^(n−1)` typical rides (fare at mid ride length + the regular tip's start ≈ $22), rounded to $5. **v1.0 (user, phase 6):** 1.15 rides × 1.15 → **$25 / $30 / $35 / $40 / $45**, the same curve for all three (was $40–60). Paint = 1 ride = $20. Changing the fare formula moves every price with it.
+- **Pacing (v1.0 target, locked by tests):** maxing all 15 levels plus one paint costs $545 = **~25 typical rides** (target ~24; all four paints would be ~28). The objectives' own income (their ~12–13 rides, sized from the data, plus coins, the O2 reward and objective bonuses) and the O3 coupon buy **most of the levels** cheapest-first (test range 10–13 of 15), leaving a few for free roam. Lv1 ($25) stays above what the intro can pay (~$21), so O1 runs at Lv0 (its floor relies on it, `objectives.test.ts`).
 - **Coupon hook:** `garage.grantCoupon()` makes the next upgrade level free (shown as FREE). O3 will call it; nothing grants it in free roam.
 - **Goal visibility:** a top-right pill shows progress to the cheapest next level ("$34 / $40 Engine Lv1"; Engine, Turbo, Tires on a tie). Once it's affordable it turns orange and pulses ("Engine Lv1 ready!"), the garage edge arrow lights up and pulses, and the pad border and the garage sign pulse. Paint is cosmetic, so it isn't a goal. When everything is maxed the pill hides; the garage arrow stays (subdued) because paint still needs the garage.
 - **Garage sign:** a camera-facing "GARAGE" board on the garage's front wall, 12 m up, so in portrait it shows over the pad and clear of the bottom buttons. It is fully opaque whenever it's on screen and only fades (to 15%) when the cab or driver is within 9 m of the pad centre, so it never covers the cab or the shop.
@@ -200,10 +200,10 @@ In order of impact:
 - **Save:** money, rides done, levels, paint and owned colours, coupons and objective progress in `localStorage` (`taxi-save-v1` key, data version 3), validated and clamped on load; blocked storage just means no saving. **Migration:** older saves keep money, rides, paints and coupons and get their upgrade spending refunded at the prices of their time; levels restart at 0, because the old levels meant other handling. v1 (phase 3): $60 + $120 per upgrade. v2 (phase 4): $40 / 60 / 90 / 135 / 200 per level. The ?debug slider store moves to a new key with every rebase (now `taxi-debug-tuning-v3`), so old slider values can't undo it.
 - **Par speed 10 → 8 m/s:** par time = route ÷ 8 m/s + 4 s. Set when Lv0 topped out at 12 m/s; kept after the rebase (14.9 m/s), so early rides keep their tip.
 
-**Pacing check (to redo in the objectives phase):**
+**Pacing check (v1.0):**
 
-- **By O3:** the player has ~$60 (intro $20 + O1 ~$25 + O2 $15). The coupon makes the first level free; $60 also buys Lv1 of the other two ($40 each, one now).
-- **By O7:** they have ~$120 more. A real choice: e.g. Engine Lv2 + Turbo Lv1 ($100), or a level + paint.
+- **By O3:** the player has at most ~$72 (intro ~$21 + O1 ≤ ~$36 + O2 $15). The coupon makes one level free; the money buys two more.
+- **Each objective's `maxLevels`** is test-checked against the most money a player can hold when it starts (every earlier fare at its longest route, the largest tip, rewards and coupons), so the floor tests use levels a player can really have.
 - **Safety net:** O3 hands out a "grand opening" coupon, so the first upgrade is always affordable and the player can't get stuck there.
 
 ## 8. Intro: the first 60 seconds
@@ -249,7 +249,7 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
 |---|---|---|---|---|---|
 | O1 | **Find a Fare** | 45 s (35–60) | **Searching:** hail icons, edge arrows, choosing a passenger | First free choice; open search | 1 ride delivered |
 | O2 | **Lost & Found** | 40 s (30–50) | **Exit when stopped**, walking, getting back in (the ring again) | On-foot segment, no ride. A **"back to cab" arrow** shows once the scarf is handed over; **Call cab** appears after ~10 s away from the cab | The O1 passenger's forgotten scarf is walked into the car-free park to its owner; you're back in the cab |
-| O3 | **First Upgrade** | 45 s (35–55) | **Spending:** drive to the garage, buy Engine Lv1 (coupon), try it on a straight with a speed gate | Shop, then an immediate "feel the difference" moment | Upgrade bought and the speed gate passed |
+| O3 | **First Upgrade** | 45 s (35–55) | **Spending:** drive to the garage, buy Engine Lv1 (coupon), try it on a straight through the test-drive gate | Shop, then an immediate "feel the difference" moment | Upgrade bought and the test-drive gate passed |
 | O4 | **Late for the Wedding** | 60 s (45–75) | **Tips = speed:** a draining tip meter, par time, shortcuts through an alley/plaza | First time pressure | Delivered (tip scales with time; no fail) |
 | O5 | **Thrill Seeker** | 55 s (45–70) | **Drifting** (and the drift boost): the passenger tips per drift second ("Wheee!"). A one-time hint introduces the **Brake/handbrake** button. | Style/skill; a route full of corners | Delivered |
 | O6 | **Handle With Care** | 60 s (45–75) | **Smooth driving:** bumps and hard brakes cost tip; a bit more traffic | Opposite of O4/O5: slow and gentle. A **wobbling cake box** on the back seat shows every rough move (see below) | Delivered |
@@ -271,10 +271,12 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - **O2:** the scarf owner takes the scarf wherever the player is, and the driver hops into the cab (which pulls up next to them).
   - **O3:** if nothing was bought, the coupon's Engine Lv1 is applied for free; the speed gate counts as passed.
   - **O7:** if nothing was bought, a "Maybe later!" line closes it (the garage stays open in free roam); the showcase drive counts as finished.
-- **30 s floor for O2, O3 and O7:** guaranteed by layout, not by waiting. The fastest possible route must take ≥ 30 s. A Vitest check (`src/game/objectives.test.ts`) computes this from the map and tuning config, so a tuning change can't silently break it.
-  - **Model (v0.9):** road distance minus one tile (the cab can't cut through blocks, but it can stop anywhere in the end tiles), at the top speed of the best levels the objective allows from the first metre, plus the launch lag (`accelTau`) per standing start. No cornering loss (at its own top speed the cab turns 90° in ≤ 10 m, so corners are nearly free). Walking is at full run speed in straight lines. Only fixed interaction times count: exit delay, ring fill, hop-in, shop open delay.
-  - **O2:** the park moved to the north-west corner (v0.9) and O1 ends in the harbour quarter, ≥ 310 m by road from the park. The scarf owner stands mid-park, ~25 m on foot from any kerb.
-  - **O3:** park → speed trap → garage → trap at Engine Lv2 + Turbo Lv1 (more than O3 can afford). The trap sits at col 22, row 11, so the fastest run is 30–34 s (test-locked both ways; ~50 s expected for a first-timer).
+- **30 s floor for every objective (v1.0; O8 is a fixed 90 s):** guaranteed by layout and route sizing, not by waiting. The fastest possible run must take ≥ 30 s. Vitest checks (`src/game/objectives.test.ts`, shared model in `src/game/floor.ts`) compute it from the map and tuning config, so a tuning change can't silently break it; a generic test fails for any objective without a floor model.
+  - **Model:** road distance minus one tile (the cab can't cut through blocks, but it can stop anywhere in the end tiles), at the top speed of the best levels a player can have by then from the first metre, plus the launch lag (`accelTau`) per standing start. No cornering loss (at its own top speed the cab turns 90° in ≤ 10 m, so corners are nearly free). Walking is at full run speed in straight lines. Only fixed interaction times count: stop confirm, boarding, exit delay, ring fill, hop-in, shop open delay. A garage stop on the way counts with the best level mix the money can buy after it.
+  - **Ride objectives:** sized in fastest seconds (below), so search + boarding + launch + ride + stop ≥ 30 s at any level.
+  - **O1 (v1.0):** passengers wait 9–16 s by road away (searching is the lesson), with a direct ride of ≥ 20 s flat out; every choice from any cab position is checked. Fastest run ≈ 30.5 s.
+  - **O2:** the park sits in the north-west corner and O1 ends in the harbour quarter, ≥ 330 m by road from the park (v1.0; was 310). The scarf owner stands mid-park, ~25 m on foot from any kerb. A garage stop in O2 (O1's fare buys up to Engine Lv2) is modelled.
+  - **O3:** park → test-drive gate → garage → gate, with whatever the money bought before and the coupon's level after. **v1.0: the gate moved to the east edge road (col 25, row 5.5)**, at the end of a 110 m straight north from the garage: fastest run ~33 s (test-locked 30–36 s). At col 22, row 11 it fell to ~25 s once a garage stop in O2 counted.
   - **O7:** purchase + the showcase drive (~15–20 s along the seafront to a photo spot, which also shows off the new paint or speed).
 
 | # | Soft assist at ~75 s |
@@ -297,11 +299,13 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 - **Why:** the player sees the cost of rough driving on the car itself, not only on a HUD meter.
 - **Cost:** one small mesh, no physics. It's visible during O6 only.
 
-- **Ride length vs upgrade level (decided and built 2026-12-06):** objective rides are sized in **seconds**, not metres. When a passenger boards, the route length is the objective's target seconds × `cruiseSpeedFrac` (0.6, `src/config/rides.ts`) × the cab's effective top speed at that moment, ±20% (random among the matches, else the closest). So an Engine Lv5 cab gets a ~1.8× longer route than Lv0 and the objective keeps its length. Fares still follow distance, so upgrading also pays more per ride; par time also follows distance, so tips stay fair. Each objective's data also states `maxLevels` (the most a player can own by then), which the floor tests use. Calibrate `cruiseSpeedFrac` with logger runs at Lv0 and at high levels. Free roam keeps its 120–320 m range.
+- **Ride length vs upgrade level (v1.0, phase 6; refines the approved seconds-sized routes):** objective rides are sized in **fastest seconds** at the cab's effective top speed. When a passenger boards, the route the cab must drive is at least `fastestSec` × top speed and at most `routeSlack` (25%) longer, so even a flat-out run takes `fastestSec` at any level, and the floor holds by construction. The search is sized the same way (`pickupSec`: hailing passengers spawn that many seconds away by road). Why the change: with the old ±20% around a cruise estimate (0.6 × top speed), the shortest allowed route at top speed was under half the target, and a 250 m town cannot hold one ~800 m route (30 s at Engine Lv5).
+  - **Checkpoints:** when no single drop-off is far enough (a fast cab in a small town), the ride gets up to 3 pass-through checkpoints (drive through, no stop), each ≥ 5 tiles from the route's other points, so the route loops through town instead of doubling back. `direct: true` objectives (O1) only spawn passengers whose direct ride is long enough. The road graph keeps an all-pairs distance table (~400² tiles, built once in a few ms) for this.
+  - Fares still follow the whole route, so upgrading pays more per ride; par time follows distance too. `cruiseSpeedFrac` (now 0.75, from the phase 5 phone timings) is only used for estimates. Free roam keeps its 120–320 m range. Each objective states `maxLevels`, checked against the money a player can hold by then.
 - **Built so far (v0.9):** the intro and O1–O3, all as data in `src/config/objectives.ts`, run by a small state machine (`src/game/objectives.ts`). Step kinds: glide, enter cab, coin trail, ride, reach the owner, speed trap, buy, card. Hints are picked by context (on foot, boarding, riding, near the target, driving), with ≤ 4 words and an icon (test-locked). Edge arrows show the park, the owner and the trap, and pulse on assist.
   - **O1:** 3 hailing passengers spawn 30–90 m away. The ride is ~20 s and ends in the harbour quarter. Graceful end: the passenger pays on the spot (or the objective closes if still searching).
   - **O2:** a toast says a scarf was left behind. The hint flows: "Drive to the park" → "Stop, tap EXIT" → "Bring the scarf" → "Back to the cab". Handing it over pays $15. The assist makes the owner walk to the player. Graceful end: the owner takes it, and the cab pulls up with the driver in it.
-  - **O3:** pass 1 through the trap records the speed (pop "47 km/h"). The coupon arrives with "Free upgrade!" (any level). Pass 2 must beat the first speed or reach 80% of the new top speed. Graceful end: the coupon's Engine level is applied.
+  - **O3:** pass 1 through the test-drive gate records the speed (pop "47 km/h"). The coupon arrives with "Free upgrade!" (any level). Pass 2 must beat the first speed or reach 80% of the new top speed. Graceful end: the coupon's Engine level is applied. **v1.0: renamed from "speed trap" to "Test drive" in the HUD** (a speed trap reads like police and a fine to a casual audience); the mechanic is unchanged.
   - After O3, a "Shift done!" card opens free roam. O4–O10 are not built yet.
 - **Speed vs. town size (2026-12-05, unmeasured):** at the old 23 m/s top speed (≈ Engine Lv4 now) a straight crossing of the 250 m town takes ~11 s, and free-roam rides (120–320 m) will likely run ~15–35 s. The long ride objectives (O4 60 s, O10 75 s, floors 45 s and 60 s) may come out short. Fix with route length per objective (data) before growing the map; the timing logger decides.
 - **Total target:** intro 0:45 + objectives 9:45 = **~10:30**.
@@ -353,7 +357,8 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 
 - **Timing logger** (a small module, pure logic, Vitest-tested):
   - One row per segment: intro, O1–O10. Each row records start and end (run clock), **duration in active play time** (paused time excluded), paused time, and flags: assist fired (~75 s), graceful end at 90 s.
-  - Also records time-to-first-input and total run length.
+  - Also records time-to-first-input and total run length. First input counts from page open; after a Reset progress or Restart objectives in the same page, from that restart, and only for an input made after it (v1.0).
+  - The intro's range is 0–60 s (v1.0): the brief caps it at 60 s and has no floor.
   - Rows are stored in `localStorage` per run, so a reload keeps finished rows.
 - **`?debug` overlay:**
   - Shows the live objective timer, FPS, frame ms, draw calls and triangles.
@@ -484,6 +489,13 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v1.0 · 2026-12-06 (phase 6, part A)**
+  - §9 ride sizing: objective rides and searches sized in **fastest seconds** at the current top speed (route ≥ seconds × top speed, ≤ 25% longer), pass-through checkpoints when the town is too small; replaces ±20% around a cruise estimate. Floors now hold at any level by construction; O1 got a floor (≥ 30 s for every passenger it offers).
+  - §9 floors: one shared model (`src/game/floor.ts`), a generic test that every objective has one; `maxLevels` checked against the money a player can hold. O2 floor counts a garage stop; O1 drop-offs ≥ 330 m from the park. **O3 gate moved to col 25, row 5.5** (fastest ~33 s).
+  - §7 prices (user): $25 / 30 / 35 / 40 / 45 per upgrade, ~25 rides for everything plus one paint; objective income buys most levels (tested).
+  - §9 O3 "speed trap" → **"Test drive"** in the HUD. §11: first input after a restart counts from the restart; intro range 0–60 s.
+  - Fixes: the intro coin trail's last coins were lost (the coin step ended before them; coins now collect while any are left) and coins float clear of the road; the harbour water shimmered (it lay level with the road plane, its tiles had seams, and a 0.5 m near plane wasted depth precision; now a raised merged layer and a near/far fitted to the camera distance). `?debug` tuning panel collapses to an edge tab (state remembered).
 
 - **v0.9 · 2026-12-06**
   - §9 objective framework built: objectives as data, a small state machine, context hints, markers, assists at ~75 s, graceful ends at 90 s. Intro, O1, O2, O3 built; O4–O10 not yet.
