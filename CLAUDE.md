@@ -117,12 +117,12 @@ taxi-driver-prototype/
 ├── public/assets/                          # optimized .glb (npm run assets:cab: gltf-transform meshopt)
 ├── src/
 │   ├── main.ts                             # wiring only: stage, game, views, input, HUD, loop, ?debug
-│   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map), rides (+ tip rules), shop (upgrades, paints, prices), ui, objectives (intro + O1–O3 as data)
+│   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map), rides (+ tip rules), shop (upgrades, paints, prices), ui, traffic, objectives (intro + O1–O10 as data)
 │   ├── core/                               # math helpers, fixed 60 Hz loop with interpolation
 │   ├── input/                              # joystick, keyboard, buttons → one InputState (pure logic in stickMath.ts, stickTracker.ts)
 │   ├── world/                              # town grid from data, circle-vs-tile collision, road graph (BFS routes, curb spots)
-│   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), tips/fare, garage (upgrades, purchase rules), shop gate, save, objectives (R4 state machine), timing log, Game (modes)
-│   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker, objective markers (coins, owner, speed trap)
+│   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), tips/fare, garage (upgrades, purchase rules), shop gate, save, objectives (R4 state machine), traffic, floor model, timing log, Game (modes); bot.test.ts = headless bot runs
+│   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker, objective markers (coins, owner, test-drive gate), traffic, cake box
 │   ├── audio/                              # Web Audio wrapper (synth engine, squeal, SFX)
 │   ├── ui/                                 # DOM HUD: Brake/Exit, money + ride pill + coins, edge arrows, shop panel, goal hint, objective HUD (banner, hints, hand, card, Call cab)
 │   └── debug/                              # ?debug overlay + lil-gui (lazy chunk) + live timing table / export
@@ -149,5 +149,6 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Phase 4B: art direction + hero cab | DONE 2026-12-05: docs/ART.md, Blender cab (2.9k tris, 26 KB GLB) in game with fallback (user's phone look check pending) |
 | Phase 5A: fixes (wheels, rebase Lv0, pacing, reverse, arrows) | DONE 2026-12-06: committed; DESIGN v0.8 |
 | Phase 5B: objective framework, timing logger, intro, O1–O3 | DONE 2026-12-06 (bot-verified in headless Edge; phone check + human timing runs pending); DESIGN v0.9, park moved NW |
-| Tip types 2–4, O4–O10 | NOT STARTED |
+| Phase 6A: fixes (coins, water, timing, floors, prices, Test drive) | DONE 2026-12-06; DESIGN v1.0 |
+| Phase 6B: tip types, traffic, O4–O10, views, bot runs | DONE 2026-12-06 (bot-verified + headless browser shots; phone check + human timing runs pending); DESIGN v1.1 |
 | Other assets (driver, passengers, landmarks, CC0 kits) | NOT STARTED (kit candidates in docs/ART.md) |

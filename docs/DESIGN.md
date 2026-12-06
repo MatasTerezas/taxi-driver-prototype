@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v0.9 · 2026-12-06 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9). Decisions: §15; changes: Changelog.
+> v1.1 · 2026-12-06 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -284,30 +284,49 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 | O1 | The nearest waiting passenger walks to the curb ahead of the cab; their edge arrow pulses. |
 | O2 | The scarf owner walks toward the player; the cab arrow pulses (Call cab is already available). |
 | O3 | Garage and gate arrows pulse; the shop highlights the coupon purchase. |
-| O4 | The route line shows the shortcut in bold. |
-| O5 | Corners on the route light up, and the Brake hint repeats: "Hold Brake in the turn". |
+| O4 | The remaining checkpoints drop: the route goes straight to the drop-off, and the zone grows (v1.1; the town has no alleys for a bold shortcut). |
+| O5 | The Brake hint repeats: "Hold BRAKE in the turn" (v1.1: corner highlights cut). |
 | O6 | The cake box stops losing slices (wobble stays visible); the drop-off zone grows. |
-| O7 | The shop highlights the cheapest option; the photo spot arrow pulses. |
+| O7 | The garage / photo spot arrows pulse; a broke player gets a coupon (v1.1). |
 | O8 | "Last call!": one final passenger spawns right next to the cab. |
-| O9 | The route line picks the nearer stop first. |
-| O10 | The route line switches to the shortest path; the drop-off zone grows. |
+| O9 | The route line and chevrons appear, to the nearer stop first. |
+| O10 | As O4: checkpoints drop, the drop-off zone grows. |
 
 ### O6 cargo: the wobbling cake box
 
-- **What:** a pastel cake box (Blender MCP hero prop) on the cab's back seat, visible from the camera through an open sunroof cut into the cab model. It's scaled up slightly for readability.
+- **What:** a pastel cake box with a ribbon. **v1.1 as built:** a two-box procedural prop strapped on the roof (readable from the top-down camera without cutting a sunroof into the cab model; `src/render/cakeView.ts`, `cakeTuning`).
 - **How it moves:** a damped spring on tilt and slide, driven by the same signals as the tip rule (lateral acceleration, hard braking, collisions). Gentle driving: a slight sway. Rough driving: it jolts and hops; past the slice-loss threshold it hops visibly, with a "−1 slice" pop and a squish sound.
 - **Why:** the player sees the cost of rough driving on the car itself, not only on a HUD meter.
-- **Cost:** one small mesh, no physics. It's visible during O6 only.
+- **Cost:** one small mesh, no physics. It's visible during O6 only (the careful tip rule).
+- **Rough-driving thresholds (v1.1):** relative to the cab's own limits, so an upgraded cab isn't punished for the same gentle driving (`roughTuning`): a bump above 2.5 m/s, braking above 75% of the brake force from above 45% of top speed, or lateral acceleration above 1.6 × top speed (measured: a 90° turn at 40% stick is ~15 m/s² at Lv0, ~34 at Lv5). One slice per rough event, 0.9 s cooldown; 6 slices, the tip shrinks per slice.
 
 - **Ride length vs upgrade level (v1.0, phase 6; refines the approved seconds-sized routes):** objective rides are sized in **fastest seconds** at the cab's effective top speed. When a passenger boards, the route the cab must drive is at least `fastestSec` × top speed and at most `routeSlack` (25%) longer, so even a flat-out run takes `fastestSec` at any level, and the floor holds by construction. The search is sized the same way (`pickupSec`: hailing passengers spawn that many seconds away by road). Why the change: with the old ±20% around a cruise estimate (0.6 × top speed), the shortest allowed route at top speed was under half the target, and a 250 m town cannot hold one ~800 m route (30 s at Engine Lv5).
-  - **Checkpoints:** when no single drop-off is far enough (a fast cab in a small town), the ride gets up to 3 pass-through checkpoints (drive through, no stop), each ≥ 5 tiles from the route's other points, so the route loops through town instead of doubling back. `direct: true` objectives (O1) only spawn passengers whose direct ride is long enough. The road graph keeps an all-pairs distance table (~400² tiles, built once in a few ms) for this.
+  - **Checkpoints:** when no single drop-off is far enough (a fast cab in a small town), the ride gets up to 4 (v1.1; was 3, O10 at Lv5 needed it) pass-through checkpoints (drive through, no stop), each ≥ 5 tiles from the route's other points, so the route loops through town instead of doubling back. `direct: true` objectives (O1) only spawn passengers whose direct ride is long enough. The road graph keeps an all-pairs distance table (~400² tiles, built once in a few ms) for this.
   - Fares still follow the whole route, so upgrading pays more per ride; par time follows distance too. `cruiseSpeedFrac` (now 0.75, from the phase 5 phone timings) is only used for estimates. Free roam keeps its 120–320 m range. Each objective states `maxLevels`, checked against the money a player can hold by then.
 - **Built so far (v0.9):** the intro and O1–O3, all as data in `src/config/objectives.ts`, run by a small state machine (`src/game/objectives.ts`). Step kinds: glide, enter cab, coin trail, ride, reach the owner, speed trap, buy, card. Hints are picked by context (on foot, boarding, riding, near the target, driving), with ≤ 4 words and an icon (test-locked). Edge arrows show the park, the owner and the trap, and pulse on assist.
   - **O1:** 3 hailing passengers spawn 30–90 m away. The ride is ~20 s and ends in the harbour quarter. Graceful end: the passenger pays on the spot (or the objective closes if still searching).
   - **O2:** a toast says a scarf was left behind. The hint flows: "Drive to the park" → "Stop, tap EXIT" → "Bring the scarf" → "Back to the cab". Handing it over pays $15. The assist makes the owner walk to the player. Graceful end: the owner takes it, and the cab pulls up with the driver in it.
   - **O3:** pass 1 through the test-drive gate records the speed (pop "47 km/h"). The coupon arrives with "Free upgrade!" (any level). Pass 2 must beat the first speed or reach 80% of the new top speed. Graceful end: the coupon's Engine level is applied. **v1.0: renamed from "speed trap" to "Test drive" in the HUD** (a speed trap reads like police and a fine to a casual audience); the mechanic is unchanged.
-  - After O3, a "Shift done!" card opens free roam. O4–O10 are not built yet.
-- **Speed vs. town size (2026-12-05, unmeasured):** at the old 23 m/s top speed (≈ Engine Lv4 now) a straight crossing of the 250 m town takes ~11 s, and free-roam rides (120–320 m) will likely run ~15–35 s. The long ride objectives (O4 60 s, O10 75 s, floors 45 s and 60 s) may come out short. Fix with route length per objective (data) before growing the map; the timing logger decides.
+  - After O3 came O4 (v1.1).
+- **Built: O4–O10 (v1.1, phase 6).** All on the same ride system, as data (`src/config/objectives.ts`, tip rules in `TIP_RULES`, `src/config/rides.ts`). A new objective clears the old one's hailing passengers. Sizes are fastest seconds (search `pickupSec` / ride `fastestSec`); each also has an objective bonus that goes through the wallet.
+  - **O4 Late for the Wedding:** groom, 5–9 s / 30 s. Hurry tip: starts at 60% of the fare, par is 70% of the normal par, drains 5%/s after par (8%/s while the driver is out), +20% early bonus. +$5.
+  - **O5 Thrill Seeker:** 5–9 s / 29 s. Thrill tip: starts at 10%, +25% of the fare per drift second, up to 100%. Riding hint "Hold BRAKE to drift". +$5.
+  - **O6 Handle With Care:** grandma with a cake, 5–9 s / 26 s. Careful tip: starts at 60%, 6 slices (cake box above). **Traffic** from O6 on: 6 pooled cars (`src/game/traffic.ts`), right lane, yield to the car ahead and the cab, soft push on contact (no damage, no stop), a car held 4 s respawns out of view. +$5.
+  - **O7 Make It Yours:** buy anything (an upgrade or a paint), then pick up the photographer at the garage and drive 12 s fastest to a seafront photo spot (padded to ≥ 31 s from the objective start). A broke player gets a coupon. Graceful end "Maybe later!".
+  - **O8 Rush Hour:** fixed 90 s, ⏰ countdown in the title. Passengers 1.5–4 s away, rides 7 s fastest, chained (no objective end on a drop-off). Streak: ×1.5, ×2 … up to ×3 on tips for consecutive rides; goal $100 → bonus up to $30 pro rata. "Last call!" at 80 s. At the buzzer a ride in progress pays pro rata.
+  - **O9 Carpool:** two friends (one hailing pair), 8–14 s / 26 s with 2 stops in any order. Checkpoints come first (two legs can't reach the length at Lv5), then both zones show, no route line: the player picks. Each stop pays half; "One friend out!". +$10.
+  - **O10 The Big Fare:** VIP, 6–12 s / 38 s, ending on the seafront. VIP tip: 50% start, par 60%, drains 2%/s, +12%/drift s, 5 slices. Sunset eases in during the objective and stays for free roam. Delivered → confetti, an **end-of-shift card** (earned, rides, tips, shift time; 8 s or tap) → free roam. +$20.
+  - **HUD:** the ride pill shows the tip rule's icon (🏁 ⏱ 😎 🎂 🎩), 🍰 slices or the 🔥 streak; checkpoints are an orange beacon + 🚩 edge arrow; SFX for checkpoint, slice lost, buzzer.
+  - **Pacing:** objective income (data-derived, `garage.test.ts`) buys 11–14 of the 15 levels.
+- **Bot runs (v1.1, `src/game/bot.test.ts`):** a seeded autopilot plays each ride objective on the real sim (controller, collisions, traffic, rides, runner): **fast** (the objective's max levels, full stick, no hesitation) and **slow** (Lv0, 70% stick, 1.5 s pause before each move and in the shop). It asserts 30–90 s, that the fast run ends by itself, and that nothing gets stuck. Seed 1234, active seconds fast / slow:
+
+  | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
+  |---|---|---|---|---|---|---|---|
+  | 46.7 / 60.4 | 44.7 / 70.1 | 48.3 / 66.5 | 45.1 / 62.6 | 42.1 / 54.9 | 90 / 90 (4 / 3 rides) | 48.7 / 66.6 | 61.4 / 84.2 |
+
+  Two other seeds stay within 41–76 s, except O10 slow at 84–90 s (one run reached the 90 s end). A bot is not a human: it knows the route. Human timing (§11) decides.
+  - **Proposed (not applied):** O7 range 30–50 → 40–70 (target 55) and O9 60–90 → 45–75 (target 60). The bot's slow O7 (55 s) and fast O9 (49 s) fall outside the current ranges, which only drive the logger's "In range" column.
+- **Speed vs. town size:** solved by fastest-seconds sizing with checkpoints (v1.0), not by growing the map.
 - **Total target:** intro 0:45 + objectives 9:45 = **~10:30**.
   - First-time players run slower, so ~12–13 min is expected, inside the brief's 10–15 min.
   - **Worst case:** every objective reaching the 90 s buzzer makes 15:45. The ~75 s assists are there so that doesn't happen; the logger (§11) will show it if it does.
@@ -360,6 +379,7 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - Also records time-to-first-input and total run length. First input counts from page open; after a Reset progress or Restart objectives in the same page, from that restart, and only for an input made after it (v1.0).
   - The intro's range is 0–60 s (v1.0): the brief caps it at 60 s and has no floor.
   - Rows are stored in `localStorage` per run, so a reload keeps finished rows.
+  - **Markdown export (v1.1):** a header line (first input, unlock, total active time as m:ss against the brief's 10–15 min), one row per segment (target and range, active / paused / idle s, assist, 90 s end, skipped, in range), then a **Total** row: summed target and active time (m:ss), counts of assists, 90 s ends and skips, and segments in range. O8's buzzer is its normal end, so it is not counted as a 90 s end.
 - **`?debug` overlay:**
   - Shows the live objective timer, FPS, frame ms, draw calls and triangles.
   - Shows the timing log as a live table; rows outside 30–90 s are highlighted.
@@ -489,6 +509,13 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v1.1 · 2026-12-06 (phase 6, part B)**
+  - §9 O4–O10 built as data on the shared ride system: tip rules (hurry, thrill, careful, VIP), traffic from O6, O7 shop choice + photographer showcase, O8 rush with streak and pro-rata buzzer, O9 carpool with free order, O10 VIP finale with sunset, confetti and an end-of-shift card. Objective bonuses go through the wallet; pacing 11–14 of 15 levels.
+  - §9 checkpoints 3 → 4; carpool takes checkpoints before its two stops. Assist table as built. Rough-driving thresholds relative to the cab. Cake box on the roof instead of a sunroof.
+  - §9 headless bot runs (fast / slow per ride objective) with their numbers; O4, O7, O8, O10 retuned from them. Proposed: O7 and O9 ranges.
+  - §11 timing table: totals row.
+  - Fix: a new objective inherited the last one's hailing passengers (wrong look, rule and pickup distance).
 
 - **v1.0 · 2026-12-06 (phase 6, part A)**
   - §9 ride sizing: objective rides and searches sized in **fastest seconds** at the current top speed (route ≥ seconds × top speed, ≤ 25% longer), pass-through checkpoints when the town is too small; replaces ±20% around a cruise estimate. Floors now hold at any level by construction; O1 got a floor (≥ 30 s for every passenger it offers).
