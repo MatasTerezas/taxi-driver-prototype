@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v0.7 · 2026-12-05 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7). Decisions: §15; changes: Changelog.
+> v0.8 · 2026-12-06 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -83,10 +83,10 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
 | Driving | Drag | The car turns toward the drag direction (screen-relative; the camera never rotates) and accelerates by drag distance. "Point where you want to go." |
 | Sharp turn at speed | Drag far to the side or back | Automatic drift: tire marks, smoke, a small boost when it ends. Easy to trigger, rewarding to chain. This is the "fun to master" layer. |
 | Handbrake (skill) | Hold the **Brake** button (bottom right, ≥ 72 px, shown only while driving) | **While turning:** rear grip drops, so drifts start at lower speed, run tighter and last longer, and a longer handbrake drift earns a bigger boost. **Going straight:** a hard stop in under 0.5 s from top speed at any level. Optional: casual players never need it, because letting go already brakes. |
-| Stop | Let go | A strong arcade brake. From top speed: ~0.45 s / ~2.6 m at Lv0 (12 m/s), ~0.73 s / ~9.4 m at Engine Lv5 (26.5 m/s). Engine levels strengthen the brakes. Stopping is how you pick up and drop off. |
-| Reverse | Drag opposite the car's facing while slow or blocked | Reverses, so three-point turns are never needed. |
+| Stop | Let go | A strong arcade brake. From top speed: ~0.52 s / ~3.7 m at Lv0 (14.9 m/s), ~0.73 s / ~9.4 m at Engine Lv5 (26.5 m/s). Engine levels strengthen the brakes. Stopping is how you pick up and drop off. |
+| Reverse | Drag opposite the car's facing while slow or blocked | Reverses, so three-point turns are never needed. Reverse tops out at 45% of the current forward top speed (24 km/h at Lv0, 43 km/h at Engine Lv5) and uses the same acceleration, so Turbo quickens it too. |
 | Exit (R1) | **Exit** button, shown only when stopped. It sits above the Brake button and appears 0.3 s after the cab stops, so a brake tap can't turn into an accidental exit. | The driver steps out next to the door. Allowed with a passenger aboard: they wait, and the tip drains. |
-| Pick up (R2) | Stop within ~8 m of a waving passenger (a ground ring shows the radius and lights up when you're inside) | The passenger walks over and gets in (0.5–1.2 s, by distance). Driving off or getting out cancels boarding cleanly; they walk back and keep waving. 8 m, not 6, because a release from the Engine Lv5 top speed rolls ~9.4 m. Release window at top speed: ~1.2 s at Lv0, > 0.5 s at Lv5 (tested at every level). |
+| Pick up (R2) | Stop within ~8 m of a waving passenger (a ground ring shows the radius and lights up when you're inside) | The passenger walks over and gets in (0.5–1.2 s, by distance). Driving off or getting out cancels boarding cleanly; they walk back and keep waving. 8 m, not 6, because a release from the Engine Lv5 top speed rolls ~9.4 m. Release window at top speed: ~0.96 s at Lv0, > 0.5 s at Lv5 (tested at every level). |
 | Drop off (R2) | Stop inside the glowing zone | Cash and tip pay out. |
 | Shop | Stop on the garage pad (0.25 s) | The shop panel opens over the upper half of the screen (not modal) and the camera looks ~12 m ahead, so the cab shows below it and the new paint is seen. Driving off (> 1.5 m/s), getting out or leaving the pad closes it; so do ✕ and Esc. After ✕/Esc it stays shut until the cab moves, so it doesn't pop straight back up. |
 
@@ -110,7 +110,7 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
 - **Fixed yaw (north-up):** the camera never rotates, so screen-relative controls always mean the same thing.
 - **Width-fitted framing:** every frame, the camera distance is set so a target **horizontal width** of the world is visible:
   - ~14 m on foot
-  - 20 → 28 m while driving, widening with speed up to 26 m/s (≈ the Engine Lv5 top speed). Absolute speed, not a fraction of the cab's top speed: the view you need depends on how fast you really go. So the Lv0 cab (12 m/s) sits closer (~24 m) and every Engine level visibly widens the view.
+  - 20 → 28 m while driving, widening with speed up to 26 m/s (≈ the Engine Lv5 top speed). Absolute speed, not a fraction of the cab's top speed: the view you need depends on how fast you really go. So the Lv0 cab (14.9 m/s) sits closer (~24.6 m) and every Engine level visibly widens the view.
 
   This way every phone aspect ratio sees the same width, and taller phones see more road ahead. (Framing by FOV alone would be far too narrow in portrait.)
 - **Look-ahead:** the focus point leads the car by ~0.35 s of its velocity, capped at 9.5 m (≥ 0.35 s at the Engine Lv5 top speed, so the cap only bites during boosts), so you see where you're going.
@@ -118,7 +118,7 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
   - A critically-damped spring, ~0.25 s.
   - Switching between walking and driving blends over ~0.4 s.
 - **Shake:** small and short, on impacts and drift-boost kicks. Off when `prefers-reduced-motion` is set.
-- **Off-screen targets:** passengers, the destination, the cab (when on foot) and the garage show as edge-of-screen arrows with icons. The garage arrow is always there but subdued (white, faded) until an upgrade is affordable; then it lights up orange and pulses.
+- **Off-screen targets:** passengers, the destination, the cab (when on foot) and the garage show as edge-of-screen arrows with icons. The garage arrow is always there but subdued (white, faded) until an upgrade is affordable; then it lights up orange and pulses. Arrows that point the same way would stack, so they are nudged apart along the edge to ≥ 50 px (each still points at its own target; `src/ui/edgeLayout.ts`, tested).
 - **Test:** A/B against an orthographic camera in the first feel build. The switch is a few lines.
 
 ## 6. Feel toolkit (R3, 35% of the score)
@@ -126,13 +126,14 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
 In order of impact:
 
 1. **Responsive handling:**
-   - **Lv0 (phase 4 rebase, user's numbers):** top speed 12 m/s (43 km/h), accel time constant 2.0 s: ~39% of top in 1 s, 90% in ~4.6 s. Upgrades grow it to 26.5 m/s and 1.0 s (§7), so the cab has room to get better.
-   - **Speed-relative values are fractions of the effective top speed** (`*Frac` in `src/config/car.ts`): auto-drift threshold (0.4), handbrake-drift threshold (0.25), drift boost per second and max (0.113, 0.26). So the auto-drift still triggers on sharp turns at Lv0, and a drift kicks as hard at Lv0 as at Lv5 relative to the cab. Slip for tire marks/smoke stays absolute (2.2 m/s sideways); a Lv0 drift reaches 3–7 m/s. Tested at every level.
-   - **Lv0 must still feel snappy:** steering limits are unchanged (a slow cab turns tighter), the release brake is the user's 27 m/s² (a 0.45 s stop at Lv0), and the squat on throttle was doubled (`pitchPerAccel` 0.012) because the Lv0 launch is a third as strong.
+   - **Lv0 (phase 5 rebase, user's call: the phase-4 Lv0 started too slowly, 17 km/h after 1 s):** Lv0 is now the old Lv1 on all three upgrades. Top speed 14.9 m/s (54 km/h), accel time constant 1.7 s: 24 km/h after 1 s, 90% of top in 3.9 s. Upgrades grow it to 26.5 m/s and 1.0 s (§7).
+   - **Speed-relative values are fractions of the effective top speed** (`*Frac` in `src/config/car.ts`): auto-drift threshold (0.4; 6.0 m/s at Lv0, 10.6 at Lv5), handbrake-drift threshold (0.25), drift boost per second and max (0.138, 0.317 at Lv0). So the auto-drift still triggers on sharp turns at every level, and a drift kicks as hard at Lv0 as at Lv5 relative to the cab. Slip for tire marks/smoke stays absolute (2.2 m/s sideways). Tested at every level.
+   - **Lv0 must still feel snappy:** release brake 28.9 m/s² (a 0.52 s stop at Lv0), squat on throttle `pitchPerAccel` 0.012.
    - Turns fast but eased.
    - Straightens gently on its own.
    - Never twitchy at low speed.
 2. **Visual body motion:** the car leans in turns, squats when accelerating and dives when braking. These are springs on the visual mesh only; the simulation is untouched.
+   - **Wheels never clip (phase 5):** the wheels ride in the body's frame with a visual suspension: each slides along the body's up axis to keep its tyre on the ground. The Blender cab leaves only ~0.03 m above each tyre (measured), so where roll or pitch would push a wheel higher, the body lifts instead: it leans on its outer wheels. Roll and pitch together are scaled down only if the hanging wheel would drop more than 0.3 m; roll alone and pitch alone keep their full range. No model change, no extra triangles. Tested for every roll/pitch up to 1.5× the max (`src/render/carView.test.ts`) and checked in screenshots at max roll, max pitch, both, and hard turns at Engine Lv0–5.
 3. **Drift:**
    - Tire marks (pooled decals), smoke puffs and a squeal.
    - On exit, a small boost plus a camera zoom kick.
@@ -167,26 +168,37 @@ In order of impact:
 | Careful | Grandma with a cake | Starts at +60%; each bump or hard brake costs a slice | O6 |
 | VIP | Top hat | A mix of all of the above; finale only | O10 |
 
-**Upgrades** are bought at the **garage**, a landmark near the start. Three upgrades, **Lv0–Lv5** each. All values are data in `src/config/shop.ts` (`upgradeTuning`, live in ?debug). The base car (`src/config/car.ts`) is Lv0; each stat moves from its Lv0 value to its Lv5 value along `(level / 5)^curve` (1 = equal steps, < 1 = bigger early steps). At all-Lv0 the effective tuning equals the base exactly (tested).
+**Upgrades** are bought at the **garage**, a landmark near the start. Three upgrades, **Lv0–Lv5** each. All values are data in `src/config/shop.ts` (`upgradeTuning`, live in ?debug). The base car (`src/config/car.ts`) is Lv0; every stat has an absolute Lv5 target and moves toward it along `(level / 5)^curve` (1 = equal steps). **Phase 5 rebase:** Lv0 = the old Lv1, Lv5 exactly as before, Lv1–Lv4 in equal steps between (all curves 1; tested).
 
 | Upgrade | Moves | Lv0 → Lv5 (measured in the car sim) | Steps |
 |---|---|---|---|
-| Engine | Top speed (absolute), brakes ×1.35 at Lv5 | 43 → 54 → 64 → 75 → 85 → 95 km/h (12 → 26.5 m/s). Stop from top speed 0.45 s / 2.6 m → 0.73 s / 9.4 m. | Equal, ~10 km/h each |
-| Turbo | Accel time constant (absolute) | 2.0 → 1.70 → 1.50 → 1.32 → 1.15 → 1.0 s: full speed (90%) in 4.6 → 3.9 → 3.4 → 3.0 → 2.7 → 2.3 s | Front-loaded (curve 0.75) |
-| Tires | Grip ×1.7, yaw limit ×1.5 at speed (×1.25 slow), drift boost ×1.8 at Lv5 | At the Engine Lv5 top speed, a full-stick 90° corner needs 13.0 → 9.9 m of road with all levels equal (24% less). Lv5 ≥ the old phase-3 Lv2 on every multiplier; at 23 m/s it corners in ≤ 8.8 m (old Lv2). | Front-loaded (curve 0.8) |
+| Engine | Top speed, release brake | 54 → 62 → 70 → 79 → 87 → 95 km/h (14.9 → 26.5 m/s). Brake 28.9 → 36.45 m/s²: stop from top speed 0.52 s / 3.7 m → 0.73 s / 9.4 m. | Equal, ~8.4 km/h each |
+| Turbo | Accel time constant (forward and reverse) | 1.7 → 1.56 → 1.42 → 1.28 → 1.14 → 1.0 s: full speed (90%) in 3.9 → 3.6 → 3.3 → 2.9 → 2.6 → 2.3 s; after 1 s 24 → 34 km/h (Engine Lv0) | Equal, 0.32 s each |
+| Tires | Grip, yaw limits (fast and slow), drift boost | Grip 13.1 → 18.7, yaw 2.85 → 3.75 / 3.63 → 4.25 rad/s, boost ×1.48. At 23 m/s, Lv5 Tires corner in ≤ 8.8 m (old phase-3 Lv2). | Equal |
 | Paint | 4 colours besides Taxi Yellow; owned colours switch for free | — | — |
 
 - **Name:** "Turbo" for acceleration. Short, known from games, and the panel's headline says what it does ("Quicker off the line"). "Acceleration" is clearer but too long for the row; "Pickup" would clash with picking up passengers.
+- **Measured per level (car sim; all three upgrades at the same level, except Top/Stop/Release by Engine alone and Full speed by Turbo alone):**
+
+  | Lv | Top | Stop from top | Release window | Full speed (90%) | Reverse top | Auto-drift from | Camera width at top | 90° corner at own top |
+  |---|---|---|---|---|---|---|---|---|
+  | 0 | 54 km/h | 0.52 s / 3.7 m | 0.96 s | 3.9 s | 24 km/h | 6.0 m/s | 24.6 m | 6.7 m |
+  | 1 | 62 | 0.57 s / 4.7 m | 0.83 s | 3.6 s | 28 | 6.9 | 25.3 | 7.3 |
+  | 2 | 70 | 0.62 s / 5.8 m | 0.73 s | 3.3 s | 32 | 7.8 | 26.0 | 8.1 |
+  | 3 | 79 | 0.67 s / 7.0 m | 0.65 s | 2.9 s | 35 | 8.7 | 26.7 | 8.8 |
+  | 4 | 87 | 0.70 s / 8.2 m | 0.59 s | 2.6 s | 39 | 9.7 | 27.4 | 9.4 |
+  | 5 | 95 | 0.73 s / 9.4 m | 0.54 s | 2.3 s | 43 | 10.6 | 28.0 | 9.9 |
+
 - **Felt, not just a number (Vitest):** every Engine level adds ≥ 8 km/h; every Turbo level reaches full speed ≥ 0.25 s sooner; every Tires level corners tighter at the cab's own top speed (Engine Lv0, 3 and 5). The panel shows "now → next" numbers from the live tuning: top km/h, seconds to full speed, % tighter turns (simulated with the real controller) and drift boost.
 - **Panel:** each row shows its level as pips (●●●○○ out of 5), MAX when done.
-- **Prices escalate, scale from fares:** level n costs `priceLv1Rides × priceGrowth^(n−1)` typical rides (fare at mid ride length + the regular tip's start ≈ $22), rounded to $5. With 1.8 rides and ×1.5: **$40 / $60 / $90 / $135 / $200**, the same curve for all three. Paint = 1 ride = $20. Changing the fare formula moves every price with it.
-- **Pacing (tested):** the ~20 objective rides (~$440) plus the O3 coupon buy **6–8 levels** cheapest-first. Maxing all 15 levels costs $1,575 (~72 rides, ≥ 3× the objective budget): that's free-roam play.
+- **Prices rise gently, scale from fares:** level n costs `priceLv1Rides × priceGrowth^(n−1)` typical rides (fare at mid ride length + the regular tip's start ≈ $22), rounded to $5. With 1.8 rides and ×1.1: **$40 / $45 / $50 / $55 / $60**, the same curve for all three. Paint = 1 ride = $20. Changing the fare formula moves every price with it.
+- **Pacing (phase 5 target, locked by a test in `garage.test.ts`):** maxing all 15 levels costs $750 = **~34 typical rides** (target 30–35). The ~20 objective rides (~$440) buy **9 levels** cheapest-first from ride money alone (target 8–9); the O3 coupon adds one and objective bonuses (O4+) a little more, so a player ends the objectives at ~10 of 15 levels, with the rest left for free roam. Prices are nearly flat on purpose: 9 of 15 levels from 20 of ~34 rides leaves no room for a steep curve.
 - **Coupon hook:** `garage.grantCoupon()` makes the next upgrade level free (shown as FREE). O3 will call it; nothing grants it in free roam.
 - **Goal visibility:** a top-right pill shows progress to the cheapest next level ("$34 / $40 Engine Lv1"; Engine, Turbo, Tires on a tie). Once it's affordable it turns orange and pulses ("Engine Lv1 ready!"), the garage edge arrow lights up and pulses, and the pad border and the garage sign pulse. Paint is cosmetic, so it isn't a goal. When everything is maxed the pill hides; the garage arrow stays (subdued) because paint still needs the garage.
 - **Garage sign:** a camera-facing "GARAGE" board on the garage's front wall, 12 m up, so in portrait it shows over the pad and clear of the bottom buttons. It is fully opaque whenever it's on screen and only fades (to 15%) when the cab or driver is within 9 m of the pad centre, so it never covers the cab or the shop.
 - **Purchase moment:** a rising arpeggio, the cab swells and wobbles, sparkle smoke, vibration (Android), the counter rolls down, new paint applies instantly, and a NEW! tag on the changed row. A "can't afford" tap gives a soft bonk and a shake.
-- **Save:** money, rides done, levels, paint and owned colours, coupons in `localStorage` (`taxi-save-v1` key, data version 2), validated and clamped on load; blocked storage just means no saving. **Migration:** a version-1 save (phase 3, Engine/Tires Lv1–2) keeps money, rides, paints and coupons and gets its upgrade spending refunded at the old prices ($60 + $120 per upgrade); levels restart at 0, because the old levels meant something else. The ?debug slider store moved to a new key, so old slider values (e.g. maxSpeed 23) can't undo the rebase.
-- **Par speed 10 → 8 m/s:** par time = route ÷ 8 m/s + 4 s. At the Lv0 top speed of 12 m/s, a 10 m/s average (with corners) was nearly impossible, so the regular tip would drain on every early ride.
+- **Save:** money, rides done, levels, paint and owned colours, coupons and objective progress in `localStorage` (`taxi-save-v1` key, data version 3), validated and clamped on load; blocked storage just means no saving. **Migration:** older saves keep money, rides, paints and coupons and get their upgrade spending refunded at the prices of their time; levels restart at 0, because the old levels meant other handling. v1 (phase 3): $60 + $120 per upgrade. v2 (phase 4): $40 / 60 / 90 / 135 / 200 per level. The ?debug slider store moves to a new key with every rebase (now `taxi-debug-tuning-v3`), so old slider values can't undo it.
+- **Par speed 10 → 8 m/s:** par time = route ÷ 8 m/s + 4 s. Set when Lv0 topped out at 12 m/s; kept after the rebase (14.9 m/s), so early rides keep their tip.
 
 **Pacing check (to redo in the objectives phase):**
 
@@ -466,6 +478,12 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v0.8 · 2026-12-06**
+  - §6/§7 rebase (user): Lv0 = the old Lv1 on Engine, Turbo and Tires (14.9 m/s, accelTau 1.7); Lv5 unchanged; Lv1–Lv4 in equal steps. Every upgrade stat is now an absolute Lv5 target. Per-level table measured; release window, drift thresholds and camera re-verified at every level.
+  - §7 pacing (user): prices $40/45/50/55/60 per upgrade; maxing all ≈ 34 rides; ~20 objective rides buy 9 levels (test-locked). Save v3 refunds v2 levels; debug slider key v3.
+  - §4: reverse top speed = 45% of the current top speed; Turbo quickens reverse too.
+  - §6.2: visual suspension, so the wheels never clip the body. §5: edge arrows no longer stack.
 
 - **v0.7 · 2026-12-05**
   - §7: progression rework. Three upgrades (Engine = top speed + brakes, new **Turbo** = acceleration, Tires), Lv0–Lv5, defined by Lv5 targets and a curve in `upgradeTuning` (live in ?debug). Escalating prices $40/60/90/135/200; pacing ~6–8 levels from the objectives, maxing all ≈ 72 rides. Save v2 with a v1 refund migration. Goal hint, pips in the panel, garage sign readable (fades only on the pad, raised over the pad), garage edge arrow always on (subdued until affordable). Par speed 10 → 8 m/s.
