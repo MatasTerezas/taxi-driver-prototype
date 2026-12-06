@@ -17,7 +17,7 @@ export interface Progress {
 }
 
 interface SaveData {
-  v: 2;
+  v: 3;
   money: number;
   ridesDone: number;
   levels: Record<string, number>;
@@ -31,18 +31,24 @@ export function newProgress(): Progress {
 }
 
 /**
- * v1 (phase 3) had Engine/Tires Lv1–2 with a different meaning. Those levels can't map onto the new
- * Lv0–5 curves, so a v1 save keeps money, rides and paints and gets back what its upgrades cost
- * (the v1 prices, $60 and $120 per upgrade); levels restart at 0 (DESIGN §7 save).
+ * Older saves hold levels that meant different handling, so they can't map onto today's curves. They keep
+ * money, rides and paints and get back what their upgrades cost at the prices of their time; levels
+ * restart at 0 (DESIGN §7 save).
+ *  - v1 (phase 3): Engine/Tires Lv1–2 at $60 / $120.
+ *  - v2 (phase 4): Engine/Turbo/Tires Lv1–5 at $40 / 60 / 90 / 135 / 200; phase 5 rebased Lv0 to the old Lv1.
  */
-const V1_LEVEL_PRICES = [60, 120];
+const OLD_UPGRADES: Record<1 | 2, { ids: string[]; prices: number[] }> = {
+  1: { ids: ['engine', 'tires'], prices: [60, 120] },
+  2: { ids: ['engine', 'turbo', 'tires'], prices: [40, 60, 90, 135, 200] },
+};
 
-export function v1Refund(levels: unknown): number {
+export function oldRefund(version: 1 | 2, levels: unknown): number {
   if (!levels || typeof levels !== 'object') return 0;
+  const { ids, prices } = OLD_UPGRADES[version];
   let refund = 0;
-  for (const id of ['engine', 'tires']) {
-    const lv = count((levels as Record<string, unknown>)[id], V1_LEVEL_PRICES.length);
-    for (let i = 0; i < lv; i++) refund += V1_LEVEL_PRICES[i] ?? 0;
+  for (const id of ids) {
+    const lv = count((levels as Record<string, unknown>)[id], prices.length);
+    for (let i = 0; i < lv; i++) refund += prices[i] ?? 0;
   }
   return refund;
 }
@@ -59,11 +65,11 @@ export function parseSave(raw: unknown): Progress {
   const p = newProgress();
   if (!raw || typeof raw !== 'object') return p;
   const d = raw as Partial<Omit<SaveData, 'v'>> & { v?: unknown };
-  if (d.v !== 1 && d.v !== 2) return p;
+  if (d.v !== 1 && d.v !== 2 && d.v !== 3) return p;
   p.wallet.money = count(d.money);
   p.wallet.ridesDone = count(d.ridesDone);
-  if (d.v === 1) {
-    p.wallet.money += v1Refund(d.levels);
+  if (d.v === 1 || d.v === 2) {
+    p.wallet.money += oldRefund(d.v, d.levels);
   } else {
     const levels = d.levels && typeof d.levels === 'object' ? d.levels : {};
     for (const id of UPGRADE_IDS) p.garage.levels[id] = count(levels[id], maxLevel(id));
@@ -78,7 +84,7 @@ export function parseSave(raw: unknown): Progress {
 
 export function serialize(p: Progress): string {
   const data: SaveData = {
-    v: 2,
+    v: 3,
     money: p.wallet.money,
     ridesDone: p.wallet.ridesDone,
     levels: { ...p.garage.levels },

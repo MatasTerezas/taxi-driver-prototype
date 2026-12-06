@@ -96,8 +96,7 @@ export function applyUpgrades(
       const st = data.stats[j];
       if (!st) continue;
       const b = base[st.car];
-      const target = u[st.lv5];
-      out[st.car] = st.mode === 'abs' ? b + (target - b) * f : b * (1 + (target - 1) * f);
+      out[st.car] = b + (u[st.lv5] - b) * f;
     }
   }
   return out;
@@ -189,7 +188,7 @@ export class Garage {
     return 'equipped';
   }
 
-  /** Hook for O3's "grand opening" coupon (DESIGN §7): the next Engine/Tires level is free. */
+  /** Hook for O3's "grand opening" coupon (DESIGN §7): the next upgrade level is free. */
   grantCoupon(count = 1): void {
     this.state.coupons += count;
   }
@@ -198,7 +197,7 @@ export class Garage {
     return (PAINTS.find((p) => p.id === this.state.paint) ?? PAINTS[0])?.color ?? 0xffffff;
   }
 
-  /** The cheapest next Engine/Tires level (Engine first on a tie). Paint is cosmetic and not a goal. */
+  /** The cheapest next upgrade level (Engine, Turbo, Tires on a tie). Paint is cosmetic and not a goal. */
   nextGoal(money: number, out: UpgradeGoal): UpgradeGoal {
     out.id = null;
     out.level = 0;

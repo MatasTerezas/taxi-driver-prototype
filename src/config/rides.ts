@@ -22,7 +22,7 @@ export const ridesTuning = {
   /**
    * Stop with the cab centre this close to a hailing passenger to pick them up. DESIGN said ~6 m; at the
    * Engine Lv5 top speed (26.5 m/s) a release stops in ~9.4 m, so 8 m keeps an early release from
-   * overshooting (Lv0: 2.6 m). Release windows per level are tested in config.test.ts.
+   * overshooting (Lv0: 3.7 m). Release windows per level are tested in config.test.ts.
    */
   pickupRadius: 8,
   /** The cab must be stopped this long first, so rolling past doesn't count. */
@@ -53,7 +53,7 @@ export const ridesTuning = {
   farePerMeter: 0.05,
   /**
    * Par time = route length / parSpeed + parGrace. Average speed incl. corners, not top speed. 8 (was 10)
-   * since the Lv0 cab tops out at 12 m/s: a Lv0 driver must be able to beat par and keep the tip.
+   * so a Lv0 driver (top 14.9 m/s) can beat par and keep the tip.
    */
   parSpeed: 8,
   parGrace: 4,

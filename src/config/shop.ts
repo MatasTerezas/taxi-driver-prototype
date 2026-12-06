@@ -30,41 +30,44 @@ export type ShopTuning = typeof shopTuning;
 export const UPGRADE_MAX_LEVEL = 5;
 
 /**
- * Upgrade levels and prices (DESIGN §7), flat so ?debug can retune them live. Each stat moves from its
- * Lv0 value to its Lv5 value along `(level / 5) ^ curve`: 1 = equal steps, below 1 = bigger early steps.
+ * Upgrade levels and prices (DESIGN §7), flat so ?debug can retune them live. Every stat is an absolute
+ * Lv5 target; each level moves it from its Lv0 value (src/config/car.ts) toward the target along
+ * `(level / 5) ^ curve`: 1 = equal steps, below 1 = bigger early steps.
+ * Phase 5 rebase: Lv0 = the old Lv1, Lv5 unchanged, equal steps in between (all curves 1).
  */
 export const upgradeTuning = {
-  /** Engine: top speed at Lv5, m/s (Lv0 = car maxSpeed 12). Equal steps of ~2.9 m/s (~10 km/h). */
+  /** Engine: top speed at Lv5, m/s (Lv0 14.9). Equal steps of 2.32 m/s (~8.4 km/h). */
   engineMaxSpeedLv5: 26.5,
-  /** Engine also strengthens the brakes (user decision 2026-12-05): brake decel ×this at Lv5. */
-  engineBrakeMulLv5: 1.35,
+  /** Engine also strengthens the brakes (user decision 2026-12-05): release brake at Lv5, m/s² (Lv0 28.9). */
+  engineBrakeDecelLv5: 36.45,
   engineCurve: 1,
-  /** Turbo: acceleration time constant at Lv5, s (Lv0 = car accelTau 2.0). Front-loaded steps. */
+  /** Turbo: acceleration time constant at Lv5, s (Lv0 1.7). Steps of 0.14 s = 0.32 s sooner to full speed. */
   turboAccelTauLv5: 1,
-  turboCurve: 0.75,
-  /** Tires at Lv5, as multipliers on Lv0 (old Lv2 was grip ×1.6, yaw ×1.45 / ×1.2, boost ×1.8). */
-  tiresGripMulLv5: 1.7,
-  tiresYawTopMulLv5: 1.5,
-  tiresYawLowMulLv5: 1.25,
-  tiresBoostMulLv5: 1.8,
-  tiresCurve: 0.8,
+  turboCurve: 1,
+  /** Tires at Lv5: grip, yaw-rate limits and drift boost (Lv0 13.1, 2.85, 3.63, 0.138, 0.317). */
+  tiresGripLv5: 18.7,
+  tiresYawTopLv5: 3.75,
+  tiresYawLowLv5: 4.25,
+  tiresBoostPerDriftSecondFracLv5: 0.2034,
+  tiresBoostMaxFracLv5: 0.468,
+  tiresCurve: 1,
   /**
-   * Price of Lv1 in typical rides; each next level costs `priceGrowth` times more. 1.8 rides ≈ $40 →
-   * $40 / 60 / 90 / 135 / 200: ~20 objective rides buy ~7 levels; maxing all three takes ~70 rides.
+   * Price of Lv1 in typical rides (~$22 each); each next level costs `priceGrowth` times more.
+   * 1.8 rides × 1.1 → $40 / 45 / 50 / 55 / 60 per upgrade: maxing all three ≈ 34 rides ($750), and the
+   * ~20 objective rides buy 9 levels (cheapest first). Locked by the pacing test in garage.test.ts.
    */
   priceLv1Rides: 1.8,
-  priceGrowth: 1.5,
+  priceGrowth: 1.1,
 };
 
 export type UpgradeTuning = typeof upgradeTuning;
 
 type NumKey<T> = { [K in keyof T]: T[K] extends number ? K : never }[keyof T];
 
-/** One car stat an upgrade moves: to an absolute Lv5 value, or to a Lv5 multiplier of the base. */
+/** One car stat an upgrade moves, to an absolute Lv5 value. */
 export interface UpgradeStat {
   car: NumKey<CarTuning>;
   lv5: NumKey<UpgradeTuning>;
-  mode: 'abs' | 'mul';
 }
 
 export interface UpgradeData {
@@ -75,8 +78,8 @@ export interface UpgradeData {
 }
 
 /**
- * Three upgrades, Lv0–Lv5 (DESIGN §7). Engine = top speed (+ brakes), Turbo = acceleration,
- * Tires = grip, steering limits and drift boost. Effects are felt, not just numbers (tests in garage.test.ts).
+ * Three upgrades, Lv0–Lv5 (DESIGN §7). Engine = top speed (+ brakes), Turbo = acceleration (forward and
+ * reverse), Tires = grip, steering limits and drift boost. Effects are felt, not just numbers (garage.test.ts).
  */
 export const UPGRADES = {
   engine: {
@@ -84,26 +87,26 @@ export const UPGRADES = {
     icon: '\u{1F525}',
     curve: 'engineCurve',
     stats: [
-      { car: 'maxSpeed', lv5: 'engineMaxSpeedLv5', mode: 'abs' },
-      { car: 'brakeDecel', lv5: 'engineBrakeMulLv5', mode: 'mul' },
+      { car: 'maxSpeed', lv5: 'engineMaxSpeedLv5' },
+      { car: 'brakeDecel', lv5: 'engineBrakeDecelLv5' },
     ],
   },
   turbo: {
     name: 'Turbo',
     icon: '⚡',
     curve: 'turboCurve',
-    stats: [{ car: 'accelTau', lv5: 'turboAccelTauLv5', mode: 'abs' }],
+    stats: [{ car: 'accelTau', lv5: 'turboAccelTauLv5' }],
   },
   tires: {
     name: 'Tires',
     icon: '\u{1F6DE}',
     curve: 'tiresCurve',
     stats: [
-      { car: 'grip', lv5: 'tiresGripMulLv5', mode: 'mul' },
-      { car: 'yawRateTopSpeed', lv5: 'tiresYawTopMulLv5', mode: 'mul' },
-      { car: 'yawRateLowSpeed', lv5: 'tiresYawLowMulLv5', mode: 'mul' },
-      { car: 'boostPerDriftSecondFrac', lv5: 'tiresBoostMulLv5', mode: 'mul' },
-      { car: 'boostMaxFrac', lv5: 'tiresBoostMulLv5', mode: 'mul' },
+      { car: 'grip', lv5: 'tiresGripLv5' },
+      { car: 'yawRateTopSpeed', lv5: 'tiresYawTopLv5' },
+      { car: 'yawRateLowSpeed', lv5: 'tiresYawLowLv5' },
+      { car: 'boostPerDriftSecondFrac', lv5: 'tiresBoostPerDriftSecondFracLv5' },
+      { car: 'boostMaxFrac', lv5: 'tiresBoostMaxFracLv5' },
     ],
   },
 } as const satisfies Record<string, UpgradeData>;

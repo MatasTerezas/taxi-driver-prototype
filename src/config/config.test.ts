@@ -68,7 +68,7 @@ describe('ride tuning (R2)', () => {
     expect(ridesTuning.boardMinTime).toBeLessThanOrEqual(ridesTuning.boardMaxTime);
   });
 
-  it('gives a forgiving release window at top speed at every Engine level (Lv0 ~1.2 s, Lv5 > 0.5 s)', () => {
+  it('gives a forgiving release window at top speed at every Engine level (Lv0 ~0.95 s, Lv5 > 0.5 s)', () => {
     // Cab in the curb lane (where the drop zone sits), passenger mid-sidewalk: lateral gap between them.
     const lateral = TILE_SIZE / 2 - ridesTuning.dropCurbOffset + (TILE_RULES.B?.footInset ?? 0) / 2;
     const along = Math.sqrt(ridesTuning.pickupRadius ** 2 - lateral ** 2);
@@ -78,7 +78,7 @@ describe('ride tuning (R2)', () => {
       const top = applyUpgrades(carTuning, { engine: level, turbo: 0, tires: 0 }, { ...carTuning }).maxSpeed;
       expect((2 * along) / top, `Engine Lv${level}`).toBeGreaterThan(0.5);
     }
-    expect((2 * along) / carTuning.maxSpeed).toBeGreaterThan(1.1);
+    expect((2 * along) / carTuning.maxSpeed).toBeGreaterThan(0.9);
   });
 
   it('keeps the camera look-ahead at ~0.35 s up to the Engine Lv5 top speed, and widens up to it', () => {

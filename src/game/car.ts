@@ -132,7 +132,7 @@ export class Car {
       let steerErr: number;
       if (this.reversing) {
         steerErr = wrapAngle(desired - this.yaw - Math.PI);
-        targetSpeed = -m * t.reverseMaxSpeed;
+        targetSpeed = -m * t.reverseSpeedFrac * t.maxSpeed;
       } else {
         steerErr = err;
         const slow = this.drifting ? 0 : t.turnSlowdown * (absErr / Math.PI);

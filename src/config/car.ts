@@ -5,20 +5,24 @@
 export const carTuning = {
   // --- Speed ---
   /**
-   * Lv0 top speed, m/s (12 ≈ 43 km/h). Engine upgrades raise it (src/config/shop.ts, up to ~26.5 at Lv5).
-   * Values marked "Frac" below are fractions of the *effective* top speed, so they scale with every level.
+   * Lv0 top speed, m/s (14.9 ≈ 54 km/h; phase 5 rebase: the old Lv1). Engine upgrades raise it in equal
+   * steps to 26.5 at Lv5 (src/config/shop.ts). Values marked "Frac" below are fractions of the *effective*
+   * top speed, so they scale with every level.
    */
-  maxSpeed: 12,
-  /** Reverse top speed, m/s. */
-  reverseMaxSpeed: 6,
-  /** Lv0 time constant of the approach to target speed, s. 2.0 → 39% of top in 1 s, 90% in 4.6 s. Turbo lowers it (Lv5 1.0). */
-  accelTau: 2.0,
+  maxSpeed: 14.9,
+  /** Reverse top speed as a fraction of the effective top speed (Lv0 6.7 m/s, Engine Lv5 11.9 m/s). */
+  reverseSpeedFrac: 0.45,
+  /**
+   * Lv0 time constant of the approach to target speed, s. 1.7 → 44% of top (24 km/h) in 1 s, 90% in 3.9 s.
+   * Turbo lowers it to 1.0 at Lv5. Reverse uses the same approach, so Turbo also quickens reversing.
+   */
+  accelTau: 1.7,
   /** How much a large heading error lowers the target speed when not drifting (0 = none). */
   turnSlowdown: 0.35,
 
   // --- Braking ---
-  /** Lv0 release-to-brake deceleration, m/s². 12 m/s → 0 in ~0.45 s (~2.7 m). Engine levels strengthen it. */
-  brakeDecel: 27,
+  /** Lv0 release-to-brake deceleration, m/s². 14.9 m/s → 0 in ~0.52 s (~3.8 m). Engine levels strengthen it. */
+  brakeDecel: 28.9,
   /** Handbrake while going straight, m/s². Lv5 26.5 m/s → 0 in ~0.5 s. */
   handbrakeStopDecel: 54,
 
@@ -26,9 +30,9 @@ export const carTuning = {
   /** Yaw rate per radian of heading error, 1/s. Higher = snappier aiming. */
   steerGain: 5,
   /** Max yaw rate at low speed, rad/s. */
-  yawRateLowSpeed: 3.4,
+  yawRateLowSpeed: 3.63,
   /** Max yaw rate at top speed, rad/s. */
-  yawRateTopSpeed: 2.5,
+  yawRateTopSpeed: 2.85,
   /** How fast the yaw rate eases toward its target, 1/s (lower = softer, less twitchy). */
   yawResponse: 9,
   /** Below this speed steering fades out, so the car can't spin on the spot. m/s. */
@@ -38,7 +42,7 @@ export const carTuning = {
 
   // --- Grip ---
   /** Sideways slip decay with full grip, 1/s. */
-  grip: 11,
+  grip: 13.1,
   /** Grip during an automatic drift. */
   driftGrip: 1.9,
   /** Grip during a handbrake drift (lower = looser, longer slide). */
@@ -51,9 +55,9 @@ export const carTuning = {
   driftEnterAngle: 0.95,
   /** Heading error below which a drift ends, rad. */
   driftExitAngle: 0.3,
-  /** Min speed for an automatic drift, fraction of top speed (Lv0 4.8 m/s; was 9 of 23 = 0.39). */
+  /** Min speed for an automatic drift, fraction of top speed (Lv0 6 m/s). */
   driftMinSpeedFrac: 0.4,
-  /** Min speed for a handbrake drift, fraction of top speed (Lv0 3 m/s). */
+  /** Min speed for a handbrake drift, fraction of top speed (Lv0 3.7 m/s). */
   handbrakeDriftMinSpeedFrac: 0.25,
   /** Heading error that counts as "turning" for the handbrake, rad. */
   handbrakeTurnAngle: 0.25,
@@ -68,10 +72,10 @@ export const carTuning = {
   // --- Drift boost ---
   /** A drift must last this long to earn a boost, s. */
   boostMinDrift: 0.5,
-  /** Boost per second of drift, fraction of top speed (was 2.6 of 23). */
-  boostPerDriftSecondFrac: 0.113,
-  /** Max boost from one drift, fraction of top speed (Lv0 3.1 m/s, ×1.5 with the handbrake; was 6 of 23). */
-  boostMaxFrac: 0.26,
+  /** Boost per second of drift, fraction of top speed. */
+  boostPerDriftSecondFrac: 0.138,
+  /** Max boost from one drift, fraction of top speed (Lv0 4.7 m/s, ×1.5 with the handbrake). */
+  boostMaxFrac: 0.317,
   /** Boost multiplier when the drift used the handbrake. */
   handbrakeBoostMul: 1.5,
 
@@ -113,8 +117,8 @@ export const carTuning = {
   leanPerAccel: 0.012,
   leanMax: 0.16,
   /**
-   * Pitch per m/s² of forward acceleration, rad (squat on throttle, dive on brake). Doubled for the slower
-   * Lv0 launch (6 m/s² instead of ~18), so the cab still squats visibly off the line.
+   * Pitch per m/s² of forward acceleration, rad (squat on throttle, dive on brake). Doubled in phase 4 for
+   * the softer launch (~9 m/s² at Lv0 instead of ~18), so the cab still squats visibly off the line.
    */
   pitchPerAccel: 0.012,
   pitchMax: 0.09,
