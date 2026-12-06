@@ -3,7 +3,7 @@ export const hudTuning = {
   /** Edge arrows sit this far inside the frame's sides, CSS px. */
   edgeArrowInset: 34,
   /** ...and clear of the top HUD rows (pause, money, ride pill, objective banner) and the bottom buttons / home bar. */
-  edgeArrowInsetTop: 168,
+  edgeArrowInsetTop: 210,
   edgeArrowInsetBottom: 150,
   /** Arrows pointing the same way are nudged apart along the edge to at least this centre spacing, CSS px. */
   edgeArrowSpacing: 50,
