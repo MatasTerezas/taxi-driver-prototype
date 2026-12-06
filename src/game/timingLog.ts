@@ -1,0 +1,166 @@
+/**
+ * Timing logger (R4 "measured", DESIGN §11). One row per segment (intro, O1, O2, ...): start and end on the
+ * run clock, active duration (paused time excluded), paused and idle time, and flags for the assist, the
+ * graceful 90 s end and debug skips. Pure: the caller feeds it time and persists `run` as JSON.
+ */
+export interface TimingRow {
+  id: string;
+  name: string;
+  /** Target and accepted range from the objective data, s. */
+  target: number;
+  min: number;
+  max: number;
+  /** Run clock (active seconds since the run began) at start and end; end is null while running. */
+  start: number;
+  end: number | null;
+  /** Active seconds in this segment. */
+  active: number;
+  /** Wall seconds spent paused during it (not in `active`). */
+  paused: number;
+  /** Active seconds without any input (a player who stops touching the screen, DESIGN §8). */
+  idle: number;
+  assist: boolean;
+  graceful: boolean;
+  /** Skipped from ?debug: never counts as a measurement. */
+  skipped: boolean;
+}
+
+export interface TimingRun {
+  v: 1;
+  /** When the run began (ISO date), to tell runs apart in exports. */
+  startedAt: string;
+  /** Seconds from page open to the input unlock and to the first input (intro runs only). */
+  unlockSec: number | null;
+  firstInputSec: number | null;
+  /** Active seconds since the run began. */
+  clock: number;
+  rows: TimingRow[];
+}
+
+export const TIMING_KEY = 'taxi-timing-v1';
+
+export class TimingLog {
+  run: TimingRun;
+
+  constructor(run?: TimingRun) {
+    this.run = run ?? TimingLog.fresh('');
+  }
+
+  static fresh(startedAt: string): TimingRun {
+    return { v: 1, startedAt, unlockSec: null, firstInputSec: null, clock: 0, rows: [] };
+  }
+
+  /** Reads a stored run; anything malformed gives null (the caller starts a fresh one). */
+  static parse(raw: unknown): TimingRun | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const r = raw as Partial<TimingRun>;
+    if (r.v !== 1 || !Array.isArray(r.rows) || typeof r.clock !== 'number' || !Number.isFinite(r.clock)) return null;
+    const rows = r.rows.filter(
+      (x): x is TimingRow =>
+        !!x && typeof x === 'object' && typeof (x as TimingRow).id === 'string' && Number.isFinite((x as TimingRow).active),
+    );
+    return {
+      v: 1,
+      startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
+      unlockSec: typeof r.unlockSec === 'number' ? r.unlockSec : null,
+      firstInputSec: typeof r.firstInputSec === 'number' ? r.firstInputSec : null,
+      clock: r.clock,
+      rows,
+    };
+  }
+
+  newRun(startedAt: string): void {
+    this.run = TimingLog.fresh(startedAt);
+  }
+
+  get current(): TimingRow | null {
+    const last = this.run.rows[this.run.rows.length - 1];
+    return last && last.end === null ? last : null;
+  }
+
+  /**
+   * Starts a segment. An unfinished row (the page was reloaded mid-objective, which restarts it) is
+   * dropped, so every row is one uninterrupted attempt.
+   */
+  begin(id: string, name: string, target: number, min: number, max: number): void {
+    if (this.current) this.run.rows.pop();
+    this.run.rows.push({
+      id,
+      name,
+      target,
+      min,
+      max,
+      start: this.run.clock,
+      end: null,
+      active: 0,
+      paused: 0,
+      idle: 0,
+      assist: false,
+      graceful: false,
+      skipped: false,
+    });
+  }
+
+  /** One active step. */
+  tick(dt: number, idle: boolean): void {
+    this.run.clock += dt;
+    const row = this.current;
+    if (!row) return;
+    row.active += dt;
+    if (idle) row.idle += dt;
+  }
+
+  addPaused(seconds: number): void {
+    const row = this.current;
+    if (row) row.paused += seconds;
+  }
+
+  markAssist(): void {
+    const row = this.current;
+    if (row) row.assist = true;
+  }
+
+  finish(opts: { graceful?: boolean; skipped?: boolean } = {}): void {
+    const row = this.current;
+    if (!row) return;
+    row.end = this.run.clock;
+    row.graceful = opts.graceful ?? false;
+    row.skipped = opts.skipped ?? false;
+  }
+
+  /** A finished, unskipped row inside its range. */
+  static inRange(row: TimingRow): boolean {
+    return row.end !== null && !row.skipped && row.active >= row.min && row.active <= row.max;
+  }
+
+  /** Total active time of finished rows, s. */
+  get total(): number {
+    let t = 0;
+    for (const r of this.run.rows) if (r.end !== null) t += r.active;
+    return t;
+  }
+
+  /** Markdown table for the README / docs/PLAYTEST.md (DESIGN §11). */
+  toMarkdown(): string {
+    const f = (n: number): string => n.toFixed(1);
+    const lines = [
+      `Run ${this.run.startedAt || '(undated)'}: first input ${this.run.firstInputSec === null ? 'n/a' : `${f(this.run.firstInputSec)} s`} after page open` +
+        ` (input unlocked at ${this.run.unlockSec === null ? 'n/a' : `${f(this.run.unlockSec)} s`}); total ${f(this.total)} s active.`,
+      '',
+      '| Segment | Target (range) | Active s | Paused s | Idle s | Assist | 90 s end | Skipped | In range |',
+      '|---|---|---|---|---|---|---|---|---|',
+    ];
+    for (const r of this.run.rows) {
+      const done = r.end !== null;
+      lines.push(
+        `| ${r.id} ${r.name} | ${r.target} (${r.min}–${r.max}) | ${f(r.active)}${done ? '' : ' (running)'} | ${f(r.paused)} | ${f(r.idle)} | ` +
+          `${r.assist ? 'yes' : '-'} | ${r.graceful ? 'yes' : '-'} | ${r.skipped ? 'SKIPPED' : '-'} | ${done ? (TimingLog.inRange(r) ? 'yes' : '**NO**') : '-'} |`,
+      );
+    }
+    return lines.join('\n');
+  }
+
+  toJson(): string {
+    return JSON.stringify(this.run, null, 2);
+  }
+}

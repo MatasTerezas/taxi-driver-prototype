@@ -16,6 +16,12 @@ export const footTuning = {
   ringFillTime: 0.7,
   /** Time to drain a full ring after walking away, s (fast, per DESIGN §4). */
   ringDrainTime: 0.25,
+  /** Call cab appears after this long on foot (DESIGN §10: ~10 s), s... */
+  callCabAfter: 10,
+  /** ...when the driver is at least this far from the cab, m. */
+  callCabMinDistance: 8,
+  /** A called cab lands on a road tile at least this far from the driver, m. */
+  callCabMinGap: 4,
   /** Hop-in animation, s. Input is ignored during it. */
   hopInTime: 0.25,
   /** The door ring sits this far to the cab's left of its centre, m (clear of the 2 m wide body). */

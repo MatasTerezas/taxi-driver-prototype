@@ -12,8 +12,10 @@ import { Car } from './car';
 import { EnterRing } from './enterRing';
 import { applyUpgrades, Garage, type BuyResult } from './garage';
 import { RideSystem } from './rides';
+import { ObjectiveRunner } from './objectives';
 import { newProgress, type Progress } from './save';
 import { ShopGate } from './shopGate';
+import { TimingLog } from './timingLog';
 import { Walker, type BlockingCircle } from './walker';
 
 export type Mode = 'foot' | 'hopIn' | 'drive';
@@ -41,7 +43,11 @@ export class Game {
   readonly rides: RideSystem;
   readonly garage: Garage;
   readonly shop = new ShopGate(shopTuning);
+  /** Intro and objectives (R4); runs after the ride system every step. Start it with `objectives.start()`. */
+  readonly objectives: ObjectiveRunner;
   mode: Mode = 'foot';
+  /** Seconds on foot since leaving the cab (Call cab, DESIGN §10). */
+  footTime = 0;
   /** 0–1 during the hop-in animation. */
   hopProgress = 0;
   readonly events: FrameEvents = { bumpSpeed: 0, boost: 0, door: false, unstuck: false };
@@ -60,15 +66,74 @@ export class Game {
   private hopFromZ = 0;
 
   constructor(
-    private readonly grid: TownGrid,
+    readonly grid: TownGrid,
     private readonly world: CollisionWorld,
     readonly progress: Progress = newProgress(),
+    timing: TimingLog = new TimingLog(),
   ) {
     this.graph = new RoadGraph(grid);
     const spots = findCurbSpots(grid, this.graph, ridesTuning.dropCurbOffset);
     this.rides = new RideSystem(this.graph, spots, ridesTuning, footTuning, Math.random, progress.wallet);
     this.garage = new Garage(progress.garage, ridesTuning, shopTuning);
     applyUpgrades(carTuning, progress.garage.levels, this.carTuning);
+    this.objectives = new ObjectiveRunner(this, timing);
+    this.spawn();
+  }
+
+  /** Call cab is offered after this long on foot, away from the cab (DESIGN §10). */
+  get canCallCab(): boolean {
+    if (this.mode !== 'foot' || this.footTime < footTuning.callCabAfter) return false;
+    return (this.walker.x - this.car.x) ** 2 + (this.walker.z - this.car.z) ** 2 > footTuning.callCabMinDistance ** 2;
+  }
+
+  /**
+   * Call cab (DESIGN §10): the cab jumps to the road tile nearest the driver (at least a few metres away, so
+   * it never lands on them), facing along the road. Getting in still uses the ring (R1).
+   */
+  callCab(): void {
+    this.placeCabNear(this.walker.x, this.walker.z, footTuning.callCabMinGap);
+    this.rides.cancelBoarding();
+    this.footTime = 0;
+    this.updateDoor();
+  }
+
+  /** Puts the cab on the road tile nearest (x, z) but at least `minGap` m away, facing along the road. */
+  private placeCabNear(x: number, z: number, minGap: number): void {
+    const g = this.grid;
+    let best = -1;
+    let bestCol = SPAWN.cab.col;
+    let bestRow = SPAWN.cab.row;
+    for (let row = 0; row < g.rows; row++) {
+      for (let col = 0; col < g.cols; col++) {
+        if (!g.isRoad(col, row)) continue;
+        const d = (g.centerX(col) - x) ** 2 + (g.centerZ(row) - z) ** 2;
+        if (d < minGap * minGap) continue;
+        if (best < 0 || d < best) {
+          best = d;
+          bestCol = col;
+          bestRow = row;
+        }
+      }
+    }
+    const eastWest = g.isRoad(bestCol - 1, bestRow) || g.isRoad(bestCol + 1, bestRow);
+    this.car.teleport(g.centerX(bestCol), g.centerZ(bestRow), eastWest ? Math.PI / 2 : Math.PI);
+  }
+
+  /** Graceful end (O2): the cab pulls up and the driver is in it. */
+  forceIntoCab(): void {
+    if (this.mode === 'drive') return;
+    this.callCab();
+    this.mode = 'drive';
+    this.ring.reset();
+    this.walker.teleport(this.doorX, this.doorZ, this.car.yaw);
+    this.car.stoppedTime = 0;
+    this.events.door = true;
+  }
+
+  /** Objective restart (debug): everyone back to the start, no passengers. */
+  restartWorld(): void {
+    this.rides.clearAll();
+    this.shop.dismiss();
     this.spawn();
   }
 
@@ -78,12 +143,15 @@ export class Game {
     this.car.teleport(cx, cz, (SPAWN.cab.yawDeg * Math.PI) / 180);
     this.walker.teleport(cx + SPAWN.playerOffset.x, cz + SPAWN.playerOffset.z, 0);
     this.mode = 'foot';
+    this.footTime = 0;
     this.ring.reset();
     this.updateDoor();
   }
 
-  step(input: InputState, dt: number): void {
+  step(raw: InputState, dt: number): void {
     applyUpgrades(carTuning, this.garage.state.levels, this.carTuning);
+    const input = this.objectives.filterInput(raw);
+    this.footTime = this.mode === 'foot' ? this.footTime + dt : 0;
     switch (this.mode) {
       case 'foot':
         this.stepFoot(input, dt);
@@ -99,6 +167,7 @@ export class Game {
     const c = this.car;
     const onPad = this.grid.rule(this.grid.colAt(c.x), this.grid.rowAt(c.z))?.kind === 'garagePad';
     this.shop.update(onPad, this.mode === 'drive', c.speed, c.stoppedTime);
+    this.objectives.step(dt, input);
   }
 
   /** Shop purchase (DESIGN §7); the new handling applies from the next step. */
@@ -119,25 +188,7 @@ export class Game {
 
   /** Pause-menu / debug "Reset cab": nearest road tile, facing along the road (DESIGN §10). */
   resetCab(): void {
-    const g = this.grid;
-    const col0 = g.colAt(this.car.x);
-    const row0 = g.rowAt(this.car.z);
-    let best = -1;
-    let bestCol = SPAWN.cab.col;
-    let bestRow = SPAWN.cab.row;
-    for (let row = 0; row < g.rows; row++) {
-      for (let col = 0; col < g.cols; col++) {
-        if (!g.isRoad(col, row)) continue;
-        const d = (col - col0) ** 2 + (row - row0) ** 2;
-        if (best < 0 || d < best) {
-          best = d;
-          bestCol = col;
-          bestRow = row;
-        }
-      }
-    }
-    const eastWest = g.isRoad(bestCol - 1, bestRow) || g.isRoad(bestCol + 1, bestRow);
-    this.car.teleport(g.centerX(bestCol), g.centerZ(bestRow), eastWest ? Math.PI / 2 : Math.PI);
+    this.placeCabNear(this.car.x, this.car.z, 0);
     this.rides.cancelBoarding();
     if (this.mode === 'hopIn') this.mode = 'drive';
     this.updateDoor();

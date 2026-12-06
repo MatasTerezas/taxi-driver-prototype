@@ -133,6 +133,8 @@ export class RouteView {
     if (!visible || !dest) return;
     this.time += frameDt;
     this.uniforms.uTime.value = this.time;
+    const s = r.plan.dropScale;
+    if (this.zone.scale.x !== s) this.zone.scale.set(s, 1, s);
     this.zone.position.x = this.beam.position.x = dest.zoneX;
     this.zone.position.z = this.beam.position.z = dest.zoneZ;
 

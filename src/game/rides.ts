@@ -63,6 +63,27 @@ export interface Wallet {
   ridesDone: number;
 }
 
+/**
+ * What objectives change about rides (DESIGN §9: one ride system, different data). Free roam uses the
+ * defaults (`resetPlan`). Flat and mutable, so the objective runner can set it without allocating.
+ */
+export interface RidePlan {
+  /** Hailing passengers kept in town. */
+  hailCap: number;
+  /** New hailing passengers spawn this far from the cab, m. */
+  spawnMin: number;
+  spawnMax: number;
+  /** 'range' = free-roam ride lengths; 'spot' = a fixed drop-off; 'meters' = a route about this long. */
+  destKind: 'range' | 'spot' | 'meters';
+  destSpot: number;
+  destMeters: number;
+  /** With 'meters': prefer drop-offs at least `avoidMinSteps` road tiles from this field's zero (e.g. the park). */
+  avoidField: Int16Array | null;
+  avoidMinSteps: number;
+  /** Drop-off zone radius multiplier (intro assist grows it). */
+  dropScale: number;
+}
+
 /** One-shot events since the last `consumeEvents()`, for audio, HUD and particles. */
 export interface RideEvents {
   boardStart: boolean;
@@ -95,6 +116,7 @@ export class RideSystem {
   readonly tip: TipState = { fare: 0, parTime: 0, elapsed: 0, driverAboard: true, tip: 0 };
   /** Tip rule for the next ride; objectives swap it (DESIGN §9). */
   tipRule: TipRuleId = DEFAULT_TIP_RULE;
+  readonly plan: RidePlan;
   private activeRule: TipRuleId = DEFAULT_TIP_RULE;
 
   /** Route guidance: tiles from the cab's tile to the destination tile. Refreshed when the cab changes tile. */
@@ -120,6 +142,18 @@ export class RideSystem {
     readonly wallet: Wallet = { money: 0, ridesDone: 0 },
   ) {
     for (let i = 0; i < t.passengerPool; i++) this.passengers.push(new Passenger());
+    this.plan = {
+      hailCap: 0,
+      spawnMin: 0,
+      spawnMax: 0,
+      destKind: 'range',
+      destSpot: -1,
+      destMeters: 0,
+      avoidField: null,
+      avoidMinSteps: 0,
+      dropScale: 1,
+    };
+    this.resetPlan();
     this.routeField = graph.makeField();
     this.scratch = graph.makeField();
     this.routeTiles = new Int32Array(graph.size);
@@ -133,6 +167,27 @@ export class RideSystem {
 
   get destSpot(): CurbSpot | undefined {
     return this.dest >= 0 ? this.spots[this.dest] : undefined;
+  }
+
+  /** Free-roam defaults (DESIGN §7, §10). */
+  resetPlan(): void {
+    const p = this.plan;
+    const t = this.t;
+    p.hailCap = t.maxHailing;
+    p.spawnMin = t.spawnMinDistance;
+    p.spawnMax = t.spawnMaxDistance;
+    p.destKind = 'range';
+    p.destSpot = -1;
+    p.destMeters = 0;
+    p.avoidField = null;
+    p.avoidMinSteps = 0;
+    p.dropScale = 1;
+    this.tipRule = DEFAULT_TIP_RULE;
+  }
+
+  /** Effective drop-off radius, m. */
+  get dropRadius(): number {
+    return this.t.dropRadius * this.plan.dropScale;
   }
 
   consumeEvents(): void {
@@ -149,7 +204,7 @@ export class RideSystem {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = t.spawnInterval;
-      if (this.hailingCount < t.maxHailing) this.spawn(cab, t.spawnMinDistance, t.spawnMaxDistance);
+      if (this.hailingCount < this.plan.hailCap) this.spawn(cab, this.plan.spawnMin, this.plan.spawnMax);
     }
 
     for (const p of this.passengers) {
@@ -184,7 +239,7 @@ export class RideSystem {
       s.driverAboard = driving;
       tipStrategy(this.activeRule).update(s, dt);
       const d = this.destSpot;
-      if (d && stopped && (cab.x - d.zoneX) ** 2 + (cab.z - d.zoneZ) ** 2 <= t.dropRadius ** 2) this.dropOff(cab);
+      if (d && stopped && (cab.x - d.zoneX) ** 2 + (cab.z - d.zoneZ) ** 2 <= this.dropRadius ** 2) this.dropOff(cab);
       else this.refreshRoute();
     }
   }
@@ -193,6 +248,68 @@ export class RideSystem {
   spawnNow(cab: CabState): boolean {
     this.trackCab(cab);
     return this.spawn(cab, 12, 45);
+  }
+
+  /** Scripted spawn at a given curb spot (intro). False if the spot is unknown or no slot is free. */
+  spawnAt(spot: number): boolean {
+    const s = this.spots[spot];
+    const p = this.passengers.find((q) => q.state === 'inactive');
+    if (!s || !p) return false;
+    this.place(p, spot);
+    return true;
+  }
+
+  /** The curb spot closest to a point, -1 if there are none. */
+  nearestSpot(x: number, z: number): number {
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < this.spots.length; i++) {
+      const s = this.spots[i];
+      if (!s) continue;
+      const d = (s.x - x) ** 2 + (s.z - z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Assist (DESIGN §9 O1, §8 intro): the hailing passenger nearest the cab moves to the kerb spot nearest
+   * (x, z), usually just ahead of the cab. Returns false if nobody is hailing.
+   */
+  bringPassengerNear(cab: CabState, x: number, z: number): boolean {
+    let best: Passenger | undefined;
+    let bestD = Infinity;
+    for (const p of this.passengers) {
+      if (p.state !== 'hailing') continue;
+      const d = (p.x - cab.x) ** 2 + (p.z - cab.z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    const spot = this.nearestSpot(x, z);
+    if (!best || spot < 0) return false;
+    this.place(best, spot);
+    return true;
+  }
+
+  /** Waiting passengers leave (an objective without rides starts: nothing to distract from it). */
+  clearHailing(): void {
+    for (const p of this.passengers) if (p.state === 'hailing') p.state = 'inactive';
+  }
+
+  /** Every passenger gone, no ride (objective restart). */
+  clearAll(): void {
+    for (const p of this.passengers) p.state = 'inactive';
+    this.phase = 'search';
+    this.current = -1;
+    this.dest = -1;
+    this.routeCount = 0;
+    this.routeVersion++;
+    this.spawnTimer = 0;
   }
 
   /** Cancels a boarding in progress (the cab was teleported by Reset cab). */
@@ -205,7 +322,7 @@ export class RideSystem {
     this.current = -1;
   }
 
-  /** Debug: finish the current boarding/ride on the spot, with normal pay. */
+  /** Finishes the current boarding/ride on the spot with normal pay (debug skip, objective graceful end). */
   skipRide(cab: CabState): void {
     const p = this.passengers[this.current];
     if (!p) return;
@@ -390,10 +507,16 @@ export class RideSystem {
     let pick = this.sampleSpawn(cab, minD, maxD);
     if (pick < 0) pick = this.sampleSpawn(cab, minD, Infinity);
     if (pick < 0) pick = this.sampleSpawn(cab, 0, Infinity);
-    const s = this.spots[pick];
-    if (!s) return false;
+    if (!this.spots[pick]) return false;
+    this.place(p, pick);
+    return true;
+  }
+
+  private place(p: Passenger, spot: number): void {
+    const s = this.spots[spot];
+    if (!s) return;
     p.state = 'hailing';
-    p.spot = pick;
+    p.spot = spot;
     p.x = p.prevX = s.x;
     p.z = p.prevZ = s.z;
     p.yaw = Math.atan2(s.nx, s.nz);
@@ -402,7 +525,6 @@ export class RideSystem {
     p.opacity = 1;
     p.walking = false;
     p.look = this.rng();
-    return true;
   }
 
   private sampleSpawn(cab: CabState, minD: number, maxD: number): number {
@@ -426,14 +548,34 @@ export class RideSystem {
   }
 
   /**
-   * A destination spot whose road distance from `fromRoad` lies in the ride range; the farthest
-   * reachable spot if none does. Sets `routeMeters`. Returns -1 only if nothing is reachable.
+   * Picks the drop-off by the plan and sets `routeMeters`. Returns -1 only if nothing is reachable.
+   *  - 'range': road distance in the free-roam ride range; else the farthest reachable spot.
+   *  - 'spot': that spot (intro).
+   *  - 'meters': a route within ±20% of the target length (random among those, else the closest), away
+   *    from `avoidField` when any spot can be (DESIGN §9 ride length vs upgrade level).
    */
   private pickDestination(fromRoad: number, fromSpot: number): number {
     const t = this.t;
+    const plan = this.plan;
     const tile = this.graph.grid.tileSize;
     const space2 = t.spawnSpacing ** 2;
     this.graph.distancesFrom(fromRoad, this.scratch);
+    let pick = -1;
+    if (plan.destKind === 'spot') {
+      const s = this.spots[plan.destSpot];
+      if (s && plan.destSpot !== fromSpot && (this.scratch[s.roadIndex] ?? UNREACHABLE) !== UNREACHABLE) pick = plan.destSpot;
+    } else if (plan.destKind === 'meters') {
+      pick = this.pickByLength(fromSpot, plan.destMeters, space2);
+    }
+    if (pick < 0) pick = this.pickInRange(fromSpot, space2);
+    const s = this.spots[pick];
+    this.routeMeters = s ? (this.scratch[s.roadIndex] ?? 0) * tile : 0;
+    return pick;
+  }
+
+  private pickInRange(fromSpot: number, space2: number): number {
+    const t = this.t;
+    const tile = this.graph.grid.tileSize;
     let seen = 0;
     let pick = -1;
     let far = -1;
@@ -454,10 +596,41 @@ export class RideSystem {
       seen++;
       if (this.rng() * seen < 1) pick = i;
     }
-    if (pick < 0) pick = far;
-    const s = this.spots[pick];
-    this.routeMeters = s ? (this.scratch[s.roadIndex] ?? 0) * tile : 0;
-    return pick;
+    return pick < 0 ? far : pick;
+  }
+
+  private pickByLength(fromSpot: number, meters: number, space2: number): number {
+    const plan = this.plan;
+    const tile = this.graph.grid.tileSize;
+    const avoid = plan.avoidField;
+    const farEnough = (s: CurbSpot): boolean => !avoid || (avoid[s.roadIndex] ?? 0) >= plan.avoidMinSteps;
+    let anyFar = false;
+    for (let i = 0; i < this.spots.length; i++) {
+      const s = this.spots[i];
+      if (s && i !== fromSpot && (this.scratch[s.roadIndex] ?? UNREACHABLE) !== UNREACHABLE && farEnough(s)) {
+        anyFar = true;
+        break;
+      }
+    }
+    let seen = 0;
+    let pick = -1;
+    let best = -1;
+    let bestErr = Infinity;
+    for (let i = 0; i < this.spots.length; i++) {
+      const s = this.spots[i];
+      if (!s || i === fromSpot) continue;
+      const steps = this.scratch[s.roadIndex] ?? UNREACHABLE;
+      if (steps === UNREACHABLE || (anyFar && !farEnough(s)) || this.crowded(s, space2)) continue;
+      const err = Math.abs(steps * tile - meters);
+      if (err < bestErr) {
+        bestErr = err;
+        best = i;
+      }
+      if (err > meters * 0.2) continue;
+      seen++;
+      if (this.rng() * seen < 1) pick = i;
+    }
+    return pick < 0 ? best : pick;
   }
 
   /** A hailing, boarding or leaving passenger stands within the spacing of this spot. */

@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { TimingLog } from './timingLog';
+
+describe('timing logger (DESIGN §11)', () => {
+  it('records active time, paused and idle separately, and the run clock', () => {
+    const log = new TimingLog();
+    log.newRun('2026-12-06T10:00:00Z');
+    log.begin('O1', 'Find a Fare', 45, 35, 60);
+    for (let i = 0; i < 600; i++) log.tick(1 / 60, i < 120);
+    log.addPaused(5);
+    log.markAssist();
+    log.finish();
+    const r = log.run.rows[0];
+    expect(r?.active).toBeCloseTo(10);
+    expect(r?.idle).toBeCloseTo(2);
+    expect(r?.paused).toBe(5);
+    expect(r?.assist).toBe(true);
+    expect(r?.end).toBeCloseTo(10);
+    expect(log.run.clock).toBeCloseTo(10);
+    expect(log.total).toBeCloseTo(10);
+  });
+
+  it('a restarted segment (reload mid-objective) replaces its unfinished row', () => {
+    const log = new TimingLog();
+    log.begin('intro', 'Welcome', 45, 30, 60);
+    log.tick(3, false);
+    log.begin('intro', 'Welcome', 45, 30, 60);
+    expect(log.run.rows).toHaveLength(1);
+    expect(log.run.rows[0]?.start).toBeCloseTo(3);
+  });
+
+  it('flags rows outside their range and skipped rows in the Markdown export', () => {
+    const log = new TimingLog();
+    log.begin('O2', 'Lost & Found', 40, 30, 50);
+    log.tick(20, false);
+    log.finish();
+    log.begin('O3', 'First Upgrade', 45, 35, 55);
+    log.tick(40, false);
+    log.finish({ skipped: true });
+    log.begin('O1', 'Find a Fare', 45, 35, 60);
+    log.tick(45, false);
+    log.finish({ graceful: true });
+    const md = log.toMarkdown();
+    expect(md).toContain('| O2 Lost & Found | 40 (30–50) | 20.0');
+    expect(md).toContain('**NO**');
+    expect(md).toContain('SKIPPED');
+    expect(TimingLog.inRange(log.run.rows[2]!)).toBe(true);
+    expect(TimingLog.inRange(log.run.rows[1]!)).toBe(false);
+  });
+
+  it('round-trips through JSON and rejects junk', () => {
+    const log = new TimingLog();
+    log.newRun('x');
+    log.run.firstInputSec = 3.2;
+    log.begin('O1', 'Find a Fare', 45, 35, 60);
+    log.tick(1, false);
+    expect(TimingLog.parse(JSON.parse(log.toJson()))).toEqual(log.run);
+    expect(TimingLog.parse(null)).toBeNull();
+    expect(TimingLog.parse({ v: 2 })).toBeNull();
+    expect(TimingLog.parse({ v: 1, rows: 'no', clock: 0 })).toBeNull();
+  });
+});

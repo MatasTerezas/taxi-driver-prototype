@@ -129,4 +129,13 @@ describe('save / load (localStorage)', () => {
     expect(oldRefund(1, null)).toBe(0);
     expect(oldRefund(2, { engine: 'x' })).toBe(0);
   });
+
+  it('keeps the objective position (R4); saves from before it start at the intro', () => {
+    const p = newProgress();
+    p.objective = 3;
+    expect(parseSave(JSON.parse(serialize(p))).objective).toBe(3);
+    expect(parseSave({ v: 3, money: 5, levels: {} }).objective).toBe(0);
+    expect(parseSave({ v: 3, objective: -4 }).objective).toBe(0);
+    expect(parseSave({ v: 3, objective: 1e9 }).objective).toBe(99);
+  });
 });

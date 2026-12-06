@@ -14,6 +14,11 @@ export const SAVE_KEY = 'taxi-save-v1';
 export interface Progress {
   wallet: Wallet;
   garage: GarageState;
+  /**
+   * Objective sequence position (R4): 0 = intro. A reload resumes the start of this objective, so a
+   * reload mid-intro restarts the intro. Saves without it (before phase 5) start at the intro.
+   */
+  objective: number;
 }
 
 interface SaveData {
@@ -24,10 +29,14 @@ interface SaveData {
   paint: string;
   paintsOwned: string[];
   coupons: number;
+  objective: number;
 }
 
+/** Highest objective index a save may hold (all built objectives done). */
+export const MAX_OBJECTIVE = 99;
+
 export function newProgress(): Progress {
-  return { wallet: { money: 0, ridesDone: 0 }, garage: newGarageState() };
+  return { wallet: { money: 0, ridesDone: 0 }, garage: newGarageState(), objective: 0 };
 }
 
 /**
@@ -79,6 +88,7 @@ export function parseSave(raw: unknown): Progress {
   p.garage.paintsOwned = [...new Set([DEFAULT_PAINT, ...owned])];
   p.garage.paint = typeof d.paint === 'string' && p.garage.paintsOwned.includes(d.paint) ? d.paint : DEFAULT_PAINT;
   p.garage.coupons = count(d.coupons, 9);
+  p.objective = count(d.objective, MAX_OBJECTIVE);
   return p;
 }
 
@@ -91,6 +101,7 @@ export function serialize(p: Progress): string {
     paint: p.garage.paint,
     paintsOwned: [...p.garage.paintsOwned],
     coupons: p.garage.coupons,
+    objective: p.objective,
   };
   return JSON.stringify(data);
 }
@@ -143,4 +154,5 @@ export function assignProgress(target: Progress, from: Progress): void {
   target.garage.paintsOwned.length = 0;
   target.garage.paintsOwned.push(...from.garage.paintsOwned);
   target.garage.coupons = from.garage.coupons;
+  target.objective = from.objective;
 }

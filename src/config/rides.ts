@@ -57,6 +57,14 @@ export const ridesTuning = {
    */
   parSpeed: 8,
   parGrace: 4,
+  /**
+   * Objective rides are sized in seconds, not metres (DESIGN §9): route length = seconds × this fraction ×
+   * the cab's effective top speed. 0.6 = the average a driver keeps with corners, launches and the stop;
+   * calibrate it with the timing logger (§11).
+   */
+  cruiseSpeedFrac: 0.6,
+  /** The intro's 60 s guard grows the drop-off zone by this much (DESIGN §8). */
+  assistDropScale: 2.2,
 
   // --- Pooling ---
   /** Passenger slots: maxHailing + 1 riding + 1 leaving. */

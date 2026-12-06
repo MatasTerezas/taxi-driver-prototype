@@ -1,0 +1,658 @@
+import {
+  FREE_ROAM_CARD,
+  gateTuning,
+  INTRO_COINS,
+  introCoinTuning,
+  OBJECTIVES,
+  objectiveTiming,
+  PLACES,
+  type Hint,
+  type ObjectiveData,
+  type PlaceId,
+  type StepData,
+  type StepHints,
+} from '../config/objectives';
+import { ridesTuning } from '../config/rides';
+import { UPGRADE_IDS } from '../config/shop';
+import type { InputState } from '../input/input';
+import type { Game } from './game';
+import { TimingLog } from './timingLog';
+
+/** World-space things the HUD points at (edge arrows) and the views mark. */
+export type MarkerKind = 'park' | 'owner' | 'gate';
+
+export interface Marker {
+  active: boolean;
+  kind: MarkerKind;
+  x: number;
+  z: number;
+}
+
+/** The O2 scarf owner, a non-player figure in the park. */
+export interface Owner {
+  active: boolean;
+  x: number;
+  z: number;
+  prevX: number;
+  prevZ: number;
+  yaw: number;
+  walking: boolean;
+  /** Has the scarf back (waves happily). */
+  happy: boolean;
+}
+
+/** One-shot events for HUD, audio and save; cleared by `consumeEvents()`. */
+export interface ObjectiveEvents {
+  started: boolean;
+  completed: boolean;
+  /** The glide ended: input is live (first-input clock, DESIGN §8). */
+  unlocked: boolean;
+  toast: string | null;
+  /** A short pop above a world point (gate speed, reward). */
+  pop: string | null;
+  popX: number;
+  popZ: number;
+  /** Money the objective paid out this frame (coins, rewards), $. */
+  paid: number;
+  card: readonly string[] | null;
+  /** The hint should pulse again (idle nudge). */
+  nudge: boolean;
+  assist: boolean;
+  /** The cab or driver jumped (graceful end): snap the camera, fade. */
+  teleport: boolean;
+  /** A speed-trap pass counted (the trap flashes). */
+  gate: boolean;
+}
+
+const NEUTRAL_INPUT: InputState = { dirX: 0, dirZ: -1, magnitude: 0, brake: false, exit: false };
+
+/**
+ * Objective state machine (R4, DESIGN §8–11). Runs the sequence in src/config/objectives.ts: one objective
+ * at a time, its steps in order, hints chosen by what the player is doing, a soft assist (~75 s), a graceful
+ * end (90 s) and timing rows for the logger. Never blocks free roam: markers guide, nothing locks the player
+ * in, and every step has an exit (DESIGN §10). Pure logic over `Game`; views read its state.
+ */
+export class ObjectiveRunner {
+  /** Index into OBJECTIVES; OBJECTIVES.length = all done (free roam). */
+  index = 0;
+  data: ObjectiveData | null = null;
+  stepIndex = 0;
+  /** Active seconds in the current objective / step. */
+  time = 0;
+  stepTime = 0;
+  /** True while input is ignored (intro glide). */
+  inputLocked = false;
+  /** Intro glide progress 0–1, or -1 when no glide is running (camera reads it). */
+  glide = -1;
+  /** Current hint; `hintVersion` bumps when its text changes, so the HUD writes the DOM only then. */
+  hintIcon = '';
+  hintText = '';
+  hintHand = false;
+  hintVersion = 0;
+  /** Assist fired: markers and arrows pulse. */
+  pulse = false;
+  /** The garage arrow should be lit (O3 buy step). */
+  wantsGarage = false;
+  /** Name of the objective that just finished (the banner flashes it with a tick). */
+  doneName = '';
+  readonly markers: Marker[] = [
+    { active: false, kind: 'gate', x: 0, z: 0 },
+    { active: false, kind: 'gate', x: 0, z: 0 },
+  ];
+  readonly owner: Owner = { active: false, x: 0, z: 0, prevX: 0, prevZ: 0, yaw: 0, walking: false, happy: false };
+  /** Intro coins: world positions and which are still out. */
+  readonly coinX: Float64Array;
+  readonly coinZ: Float64Array;
+  readonly coinLive: Uint8Array;
+  /** Speed gate (O3): centre, and the recorded speed of the first pass, m/s. */
+  readonly gateX: number;
+  readonly gateZ: number;
+  gateBest = 0;
+  readonly events: ObjectiveEvents = {
+    started: false,
+    completed: false,
+    unlocked: false,
+    toast: null,
+    pop: null,
+    popX: 0,
+    popZ: 0,
+    paid: 0,
+    card: null,
+    nudge: false,
+    assist: false,
+    teleport: false,
+    gate: false,
+  };
+
+  /** Park footprint (from the map) and the road distance field from its kerbs. */
+  private readonly parkMinX: number;
+  private readonly parkMaxX: number;
+  private readonly parkMinZ: number;
+  private readonly parkMaxZ: number;
+  private readonly parkField: Int16Array;
+  private assisted = false;
+  private stepIdle = 0;
+  private ridesAtStep = 0;
+  private levelsAtStep = 0;
+  private currentHint: Hint | null = null;
+  private hintBest = -1;
+
+  constructor(
+    private readonly game: Game,
+    readonly log: TimingLog,
+  ) {
+    const g = game.grid;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const parkRoads: number[] = [];
+    for (let row = 0; row < g.rows; row++) {
+      for (let col = 0; col < g.cols; col++) {
+        if (g.rule(col, row)?.kind !== 'park') continue;
+        minX = Math.min(minX, g.colMinX(col));
+        maxX = Math.max(maxX, g.colMinX(col) + g.tileSize);
+        minZ = Math.min(minZ, g.rowMinZ(row));
+        maxZ = Math.max(maxZ, g.rowMinZ(row) + g.tileSize);
+        for (const [dc, dr] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          if (g.isRoad(col + dc, row + dr)) parkRoads.push(game.graph.index(col + dc, row + dr));
+        }
+      }
+    }
+    this.parkMinX = minX;
+    this.parkMaxX = maxX;
+    this.parkMinZ = minZ;
+    this.parkMaxZ = maxZ;
+    this.parkField = game.graph.makeField();
+    game.graph.distancesFromMany(parkRoads, this.parkField);
+
+    const n = INTRO_COINS.length;
+    this.coinX = new Float64Array(n);
+    this.coinZ = new Float64Array(n);
+    this.coinLive = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const c = INTRO_COINS[i];
+      if (!c) continue;
+      this.coinX[i] = this.tileX(c.col);
+      this.coinZ[i] = this.tileZ(c.row);
+    }
+    this.gateX = this.placeX('speedGate');
+    this.gateZ = this.placeZ('speedGate');
+  }
+
+  /** Road tiles from the park's kerbs to a road tile (for tests and the floor check). */
+  parkSteps(roadIndex: number): number {
+    return this.parkField[roadIndex] ?? -1;
+  }
+
+  get current(): ObjectiveData | null {
+    return this.data;
+  }
+
+  get stepData(): StepData | undefined {
+    return this.data?.steps[this.stepIndex];
+  }
+
+  /** Input for the sim this step: neutral while the glide plays. */
+  filterInput(input: InputState): InputState {
+    return this.inputLocked ? NEUTRAL_INPUT : input;
+  }
+
+  /** Starts (or resumes) at the saved objective. Call once after the timing log is loaded. */
+  start(index: number): void {
+    // The intro always opens a new timing run (fresh save, or a reload mid-intro, which restarts it).
+    if (index <= 0) this.log.newRun(new Date().toISOString());
+    this.begin(Math.max(0, Math.min(index, OBJECTIVES.length)));
+  }
+
+  /** Debug "Restart objectives": back to the intro with a new timing run. */
+  restart(): void {
+    this.log.newRun(new Date().toISOString());
+    this.game.restartWorld();
+    this.game.progress.objective = 0;
+    this.begin(0);
+  }
+
+  /** Debug "Skip objective": ends it without pay; the row is flagged so it can't pass as a measurement. */
+  skip(): void {
+    if (!this.data) return;
+    this.log.finish({ skipped: true });
+    this.game.rides.clearAll();
+    this.next();
+  }
+
+  /** A tap during the glide or on a card skips it (DESIGN §8). */
+  skipCinematic(): void {
+    const s = this.stepData;
+    if (s?.kind === 'glide' || s?.kind === 'card') this.stepTime = s.seconds;
+  }
+
+  consumeEvents(): void {
+    const e = this.events;
+    e.started = e.completed = e.unlocked = e.nudge = e.assist = e.teleport = e.gate = false;
+    e.toast = e.pop = null;
+    e.card = null;
+    e.paid = 0;
+  }
+
+  step(dt: number, input: InputState): void {
+    const data = this.data;
+    const g = this.game;
+    this.owner.prevX = this.owner.x;
+    this.owner.prevZ = this.owner.z;
+    if (!data) return;
+    const idle = !this.inputLocked && input.magnitude < 0.05 && !input.brake;
+    this.log.tick(dt, idle);
+    this.time += dt;
+    this.stepTime += dt;
+    this.stepIdle = idle ? this.stepIdle + dt : 0;
+    if (this.stepIdle >= objectiveTiming.hintNudgeSec) {
+      this.events.nudge = true;
+      this.stepIdle = 0;
+    }
+    if (data.ride?.dest.kind === 'duration') {
+      // Sized for the cab as it is now (DESIGN §9): a faster cab gets a longer route, same seconds.
+      g.rides.plan.destMeters = data.ride.dest.seconds * ridesTuning.cruiseSpeedFrac * g.carTuning.maxSpeed;
+    }
+
+    const assistAt = data.assistAt ?? objectiveTiming.assistSec;
+    if (data.assist && !this.assisted && this.time >= assistAt) {
+      this.assisted = true;
+      this.pulse = true;
+      this.log.markAssist();
+      this.events.assist = true;
+      this.runAssist(data);
+    }
+    if (data.end && this.time >= objectiveTiming.endSec) {
+      this.gracefulEnd(data);
+      return;
+    }
+
+    this.stepOwner(dt);
+    const s = data.steps[this.stepIndex];
+    // The scripted passenger never leaves for good (a wander far away lets them time out): bring them back,
+    // until their ride is delivered.
+    const spawnAt = data.ride?.spawnAt;
+    const waiting = s?.kind === 'coins' || (s?.kind === 'ride' && g.rides.wallet.ridesDone === this.ridesAtStep);
+    if (spawnAt && waiting && g.rides.phase === 'search' && g.rides.hailingCount === 0) {
+      g.rides.spawnAt(g.rides.nearestSpot(this.placeX(spawnAt), this.placeZ(spawnAt)));
+    }
+    if (s && this.stepDone(s)) this.advance();
+    this.refreshHint();
+    this.refreshMarkers();
+  }
+
+  // --- Sequence ---
+
+  private begin(index: number): void {
+    const g = this.game;
+    this.index = index;
+    this.data = OBJECTIVES[index] ?? null;
+    this.time = 0;
+    this.assisted = false;
+    this.pulse = false;
+    this.owner.active = false;
+    this.owner.happy = false;
+    this.gateBest = 0;
+    this.coinLive.fill(0);
+    const d = this.data;
+    const plan = g.rides.plan;
+    if (!d) {
+      g.rides.resetPlan();
+      this.glide = -1;
+      this.inputLocked = false;
+      this.setHint(null);
+      for (const m of this.markers) m.active = false;
+      return;
+    }
+    this.log.begin(d.id, d.name, d.targetSec, d.rangeSec[0], d.rangeSec[1]);
+    plan.hailCap = d.hailing;
+    plan.dropScale = 1;
+    const ride = d.ride;
+    if (ride) {
+      g.rides.tipRule = ride.tipRule;
+      plan.spawnMin = ride.spawnMin;
+      plan.spawnMax = ride.spawnMax;
+      if (ride.dest.kind === 'place') {
+        plan.destKind = 'spot';
+        plan.destSpot = g.rides.nearestSpot(this.placeX(ride.dest.place), this.placeZ(ride.dest.place));
+        plan.avoidField = null;
+      } else {
+        plan.destKind = 'meters';
+        plan.destMeters = ride.dest.seconds * ridesTuning.cruiseSpeedFrac * g.carTuning.maxSpeed;
+        const far = ride.dest.farFromParkMeters ?? 0;
+        plan.avoidField = far > 0 ? this.parkField : null;
+        plan.avoidMinSteps = Math.ceil(far / g.grid.tileSize);
+      }
+      if (ride.spawnAt && g.rides.phase === 'search') {
+        g.rides.spawnAt(g.rides.nearestSpot(this.placeX(ride.spawnAt), this.placeZ(ride.spawnAt)));
+      }
+    } else {
+      plan.destKind = 'range';
+      plan.avoidField = null;
+      if (d.hailing === 0) g.rides.clearHailing();
+    }
+    if (d.id === 'intro') {
+      for (let i = 0; i < this.coinLive.length; i++) this.coinLive[i] = 1;
+    }
+    if (d.steps.some((s) => s.kind === 'reachOwner')) {
+      const o = this.owner;
+      o.active = true;
+      o.x = o.prevX = this.placeX('scarfOwner');
+      o.z = o.prevZ = this.placeZ('scarfOwner');
+      o.yaw = 0;
+    }
+    this.events.started = true;
+    if (d.startToast) this.events.toast = d.startToast;
+    this.enterStep(0);
+  }
+
+  private enterStep(i: number): void {
+    const g = this.game;
+    this.stepIndex = i;
+    this.stepTime = 0;
+    this.stepIdle = 0;
+    this.ridesAtStep = g.rides.wallet.ridesDone;
+    this.levelsAtStep = this.levelSum();
+    const s = this.stepData;
+    this.inputLocked = s?.kind === 'glide';
+    this.glide = s?.kind === 'glide' ? 0 : -1;
+    this.wantsGarage = s?.kind === 'buy';
+    if (s?.kind === 'buy' && s.coupon && g.garage.state.coupons === 0) g.garage.grantCoupon();
+    if (s?.kind === 'card') this.events.card = s.lines;
+    this.refreshHint();
+    this.refreshMarkers();
+  }
+
+  private advance(): void {
+    const s = this.stepData;
+    if (s?.kind === 'glide') this.events.unlocked = true;
+    const next = this.stepIndex + 1;
+    if (this.data && next < this.data.steps.length) this.enterStep(next);
+    else this.complete(false);
+  }
+
+  private complete(graceful: boolean): void {
+    this.log.finish({ graceful });
+    this.next();
+  }
+
+  private next(): void {
+    this.doneName = this.data?.id === 'intro' ? '' : (this.data?.name ?? '');
+    this.events.completed = true;
+    this.game.progress.objective = this.index + 1;
+    this.begin(this.index + 1);
+    if (!this.data) this.events.card = FREE_ROAM_CARD;
+  }
+
+  // --- Steps ---
+
+  private stepDone(s: StepData): boolean {
+    const g = this.game;
+    const c = g.car;
+    const driving = g.mode === 'drive';
+    switch (s.kind) {
+      case 'glide':
+        this.glide = Math.min(1, this.stepTime / s.seconds);
+        return this.stepTime >= s.seconds;
+      case 'card':
+        return this.stepTime >= s.seconds;
+      case 'enterCab':
+        return driving;
+      case 'coins': {
+        if (driving) this.collectCoins();
+        const r = g.rides.phase !== 'search';
+        return r || (driving && this.dist2(c.x, c.z, this.placeX(s.untilNear), this.placeZ(s.untilNear)) <= s.nearRadius ** 2);
+      }
+      case 'ride':
+        return g.rides.wallet.ridesDone > this.ridesAtStep;
+      case 'reachOwner': {
+        const o = this.owner;
+        if (g.mode !== 'foot' || this.dist2(g.walker.x, g.walker.z, o.x, o.z) > s.reachRadius ** 2) return false;
+        this.handOver(s.reward);
+        return true;
+      }
+      case 'gate':
+        return driving && this.gatePass(s.record, s.beatFrac);
+      case 'buy':
+        return this.levelSum() > this.levelsAtStep;
+    }
+    return false;
+  }
+
+  private collectCoins(): void {
+    const c = this.game.car;
+    const r2 = introCoinTuning.radius ** 2;
+    for (let i = 0; i < this.coinLive.length; i++) {
+      if (!this.coinLive[i]) continue;
+      if (this.dist2(c.x, c.z, this.coinX[i] ?? 0, this.coinZ[i] ?? 0) > r2) continue;
+      this.coinLive[i] = 0;
+      this.pay(introCoinTuning.value);
+    }
+  }
+
+  private handOver(reward: number): void {
+    const o = this.owner;
+    o.happy = true;
+    o.walking = false;
+    this.pay(reward);
+    this.events.pop = `+$${reward} Thanks!`;
+    this.events.popX = o.x;
+    this.events.popZ = o.z;
+  }
+
+  private pay(amount: number): void {
+    if (amount <= 0) return;
+    this.game.rides.wallet.money += amount;
+    this.events.paid += amount;
+  }
+
+  /** True when the cab crossed the gate line this step with enough speed (pops say how fast). */
+  private gatePass(record: boolean, beatFrac: number): boolean {
+    const c = this.game.car;
+    const z0 = c.prevZ - this.gateZ;
+    const z1 = c.z - this.gateZ;
+    if (z0 * z1 > 0 || z0 === z1 || Math.abs(c.x - this.gateX) > gateTuning.halfWidth) return false;
+    const v = c.speed;
+    const kmh = Math.round(v * 3.6);
+    this.events.popX = this.gateX;
+    this.events.popZ = this.gateZ;
+    if (record) {
+      this.gateBest = v;
+      this.events.pop = `${kmh} km/h`;
+      this.events.gate = true;
+      return true;
+    }
+    if (v > this.gateBest || v >= beatFrac * this.game.carTuning.maxSpeed) {
+      const gain = Math.round((v - this.gateBest) * 3.6);
+      this.events.pop = gain > 0 ? `${kmh} km/h! +${gain}` : `${kmh} km/h!`;
+      this.events.gate = true;
+      return true;
+    }
+    this.events.pop = `${kmh} km/h. Faster!`;
+    return false;
+  }
+
+  private stepOwner(dt: number): void {
+    const o = this.owner;
+    if (!o.active || o.happy || !this.assisted) {
+      o.walking = false;
+      return;
+    }
+    // Assist (DESIGN §9 O2): the owner walks toward the player.
+    const g = this.game;
+    const tx = g.mode === 'foot' ? g.walker.x : g.car.x;
+    const tz = g.mode === 'foot' ? g.walker.z : g.car.z;
+    const dx = tx - o.x;
+    const dz = tz - o.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1.4) {
+      o.walking = false;
+      return;
+    }
+    const step = Math.min(d, ridesTuning.walkSpeed * dt);
+    o.x += (dx / d) * step;
+    o.z += (dz / d) * step;
+    o.yaw = Math.atan2(dx, dz);
+    o.walking = true;
+  }
+
+  // --- Assist and graceful end (DESIGN §9 tables) ---
+
+  private runAssist(d: ObjectiveData): void {
+    const g = this.game;
+    const r = g.rides;
+    const c = g.car;
+    switch (d.assist) {
+      case 'passengerNear':
+      case 'introHelp': {
+        if (r.phase === 'search') {
+          const fx = g.mode === 'drive' ? Math.sin(c.yaw) * 14 : 0;
+          const fz = g.mode === 'drive' ? Math.cos(c.yaw) * 14 : 0;
+          const px = g.mode === 'drive' ? c.x : g.walker.x;
+          const pz = g.mode === 'drive' ? c.z : g.walker.z;
+          r.bringPassengerNear(c, px + fx, pz + fz);
+        }
+        if (d.assist === 'introHelp') r.plan.dropScale = ridesTuning.assistDropScale;
+        break;
+      }
+      case 'ownerWalks':
+      case 'highlightShop':
+      case null:
+        break;
+    }
+  }
+
+  private gracefulEnd(d: ObjectiveData): void {
+    const g = this.game;
+    switch (d.end) {
+      case 'dropHere':
+        if (g.rides.phase !== 'search') g.rides.skipRide(g.car);
+        this.events.toast = 'This is close enough!';
+        break;
+      case 'ownerTakes':
+        if (!this.owner.happy) this.handOver(this.rewardOf(d));
+        if (g.mode !== 'drive') {
+          g.forceIntoCab();
+          this.events.teleport = true;
+        }
+        this.events.toast = 'Got it, thanks!';
+        break;
+      case 'freeUpgrade': {
+        // Nothing bought yet (the buy step hasn't finished): the coupon's level is applied for free.
+        const buyIndex = d.steps.findIndex((s) => s.kind === 'buy');
+        const buy = d.steps[buyIndex];
+        if (buy?.kind === 'buy' && this.stepIndex <= buyIndex) {
+          if (g.garage.state.coupons === 0) g.garage.grantCoupon();
+          g.buyUpgrade(buy.fallback);
+          this.events.toast = 'Free upgrade installed!';
+        } else {
+          this.events.toast = 'Nice driving!';
+        }
+        break;
+      }
+      case null:
+        break;
+    }
+    this.complete(true);
+  }
+
+  private rewardOf(d: ObjectiveData): number {
+    for (const s of d.steps) if (s.kind === 'reachOwner') return s.reward;
+    return 0;
+  }
+
+  // --- Hints and markers ---
+
+  private refreshHint(): void {
+    const s = this.stepData;
+    const hints: StepHints | undefined = s && 'hints' in s ? s.hints : undefined;
+    this.setHint(hints ? this.pickHint(hints) : null);
+  }
+
+  private pickHint(h: StepHints): Hint | null {
+    const g = this.game;
+    if (g.mode !== 'drive') return h.foot ?? null;
+    const phase = g.rides.phase;
+    if (phase === 'riding' && h.riding) return h.riding;
+    if (phase === 'boarding' && h.boarding) return h.boarding;
+    if (h.near && this.nearTarget()) return h.near;
+    return h.drive ?? null;
+  }
+
+  /** Driving close to the step's target (O2: the park). */
+  private nearTarget(): boolean {
+    const s = this.stepData;
+    if (s?.kind !== 'reachOwner') return false;
+    const c = this.game.car;
+    const dx = Math.max(this.parkMinX - c.x, 0, c.x - this.parkMaxX);
+    const dz = Math.max(this.parkMinZ - c.z, 0, c.z - this.parkMaxZ);
+    return dx * dx + dz * dz <= s.near ** 2;
+  }
+
+  private setHint(h: Hint | null): void {
+    const best = Math.round(this.gateBest * 3.6);
+    if (h === this.currentHint && best === this.hintBest) return;
+    this.currentHint = h;
+    this.hintBest = best;
+    this.hintIcon = h?.icon ?? '';
+    this.hintText = h ? h.text.replace('{best}', String(best)) : '';
+    this.hintHand = h?.hand ?? false;
+    this.hintVersion++;
+  }
+
+  private refreshMarkers(): void {
+    const s = this.stepData;
+    const m0 = this.markers[0];
+    const m1 = this.markers[1];
+    if (!m0 || !m1) return;
+    m0.active = m1.active = false;
+    if (s?.kind === 'reachOwner' && this.owner.active) {
+      m0.active = true;
+      m0.kind = this.game.mode === 'drive' ? 'park' : 'owner';
+      m0.x = this.owner.x;
+      m0.z = this.owner.z;
+    } else if (s?.kind === 'gate') {
+      m0.active = true;
+      m0.kind = 'gate';
+      m0.x = this.gateX;
+      m0.z = this.gateZ;
+    }
+  }
+
+  // --- Helpers ---
+
+  private levelSum(): number {
+    let n = 0;
+    const lv = this.game.garage.state.levels;
+    for (const id of UPGRADE_IDS) n += lv[id];
+    return n;
+  }
+
+  private dist2(ax: number, az: number, bx: number, bz: number): number {
+    return (ax - bx) ** 2 + (az - bz) ** 2;
+  }
+
+  tileX(col: number): number {
+    const g = this.game.grid;
+    return g.centerX(0) + col * g.tileSize;
+  }
+
+  tileZ(row: number): number {
+    const g = this.game.grid;
+    return g.centerZ(0) + row * g.tileSize;
+  }
+
+  placeX(id: PlaceId): number {
+    return this.tileX(PLACES[id].col);
+  }
+
+  placeZ(id: PlaceId): number {
+    return this.tileZ(PLACES[id].row);
+  }
+}

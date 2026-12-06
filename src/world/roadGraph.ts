@@ -34,6 +34,38 @@ export class RoadGraph {
     return this.grid.isDrivable(this.colOf(index), this.rowOf(index));
   }
 
+  /**
+   * Like `distancesFrom`, but from several start tiles at once (each counts as distance 0): e.g. every
+   * road tile next to the park. Non-drivable starts are skipped.
+   */
+  distancesFromMany(starts: readonly number[], out: Int16Array): void {
+    out.fill(UNREACHABLE);
+    const g = this.grid;
+    const q = this.queue;
+    let head = 0;
+    let tail = 0;
+    for (const s of starts) {
+      if (s < 0 || s >= this.size || !this.isDrivable(s) || out[s] === 0) continue;
+      out[s] = 0;
+      q[tail++] = s;
+    }
+    while (head < tail) {
+      const cur = q[head++] ?? 0;
+      const col = cur % g.cols;
+      const row = (cur - col) / g.cols;
+      const d = (out[cur] ?? 0) + 1;
+      for (let k = 0; k < 4; k++) {
+        const nc = col + DIR_COL[k]!;
+        const nr = row + DIR_ROW[k]!;
+        if (!g.isDrivable(nc, nr)) continue;
+        const ni = nr * g.cols + nc;
+        if (out[ni] !== UNREACHABLE) continue;
+        out[ni] = d;
+        q[tail++] = ni;
+      }
+    }
+  }
+
   /** A field sized for this graph. Allocate once, at start-up. */
   makeField(): Int16Array {
     return new Int16Array(this.size).fill(UNREACHABLE);
