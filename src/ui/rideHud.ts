@@ -1,5 +1,9 @@
+import { TIP_RULES } from '../config/rides';
 import type { HudTuning } from '../config/ui';
 import type { RideSystem } from '../game/rides';
+
+/** Pill icon per passenger tip rule (DESIGN §7 table). */
+const RULE_ICON: Record<string, string> = { regular: '\u{1F3C1}', hurry: '⏱', thrill: '\u{1F60E}', careful: '\u{1F382}', vip: '\u{1F3A9}' };
 
 interface Coin {
   el: HTMLElement;
@@ -21,6 +25,10 @@ export class RideHud {
   private readonly fare: HTMLElement;
   private readonly tipText: HTMLElement;
   private readonly tipFill: HTMLElement;
+  private readonly flag: HTMLElement;
+  private readonly extra: HTMLElement;
+  private shownExtra = '';
+  private shownRule = '';
   private readonly pop: HTMLElement;
   private readonly coins: Coin[] = [];
 
@@ -50,6 +58,8 @@ export class RideHud {
     this.fare = el(root, 'ride-fare');
     this.tipText = el(root, 'ride-tip');
     this.tipFill = el(root, 'tip-fill');
+    this.flag = el(root, 'ride-flag');
+    this.extra = el(root, 'ride-extra');
     this.pop = el(root, 'pay-pop');
     const layer = el(root, 'coins');
     for (let i = 0; i < t.coinCount; i++) {
@@ -144,12 +154,32 @@ export class RideHud {
       this.pillVisible = riding;
       this.pill.classList.toggle('hidden', !riding);
       if (riding) {
-        this.tipStart = Math.max(1, rides.tip.tip);
+        // The meter's full mark: the starting tip, or the most a growing tip (thrill, VIP) can reach.
+        const rule = TIP_RULES[rides.rule];
+        this.tipStart = Math.max(1, rides.tip.fare * Math.max(rule.startPct, 'maxPct' in rule ? rule.maxPct : 0));
         this.shownFare = this.shownTip = this.shownFill = -1;
+        if (rides.rule !== this.shownRule) {
+          this.shownRule = rides.rule;
+          this.flag.textContent = RULE_ICON[rides.rule] ?? RULE_ICON.regular ?? '';
+        }
       }
     }
     if (riding) {
       const s = rides.tip;
+      // Cake slices (careful, VIP) or the rush-hour streak (DESIGN §9 O6, O8).
+      const mult = rides.plan.tipMult;
+      const extra = s.slices > 0 || s.slicesLost > 0 ? `\u{1F370}×${s.slices}` : mult > 1 ? `\u{1F525}×${mult}` : '';
+      if (extra !== this.shownExtra) {
+        const lost = extra.length > 0 && this.shownExtra.length > 0 && extra < this.shownExtra && s.slicesLost > 0;
+        this.shownExtra = extra;
+        this.extra.textContent = extra;
+        this.extra.classList.toggle('hidden', extra === '');
+        if (lost) {
+          this.extra.classList.remove('hit');
+          void this.extra.offsetWidth; // restart the CSS animation
+          this.extra.classList.add('hit');
+        }
+      }
       if (s.fare !== this.shownFare) {
         this.shownFare = s.fare;
         this.fare.textContent = `$${s.fare}`;
@@ -159,11 +189,11 @@ export class RideHud {
         this.shownTip = tip;
         this.tipText.textContent = `+$${tip}`;
       }
-      const fill = Math.round((s.tip / this.tipStart) * 100);
+      const fill = Math.min(100, Math.round((s.tip / this.tipStart) * 100));
       if (fill !== this.shownFill) {
         this.shownFill = fill;
         this.tipFill.style.transform = `scaleX(${fill / 100})`;
-        this.pill.classList.toggle('draining', s.elapsed > s.parTime || !s.driverAboard);
+        this.pill.classList.toggle('draining', (s.elapsed > s.parTime && TIP_RULES[rides.rule].drainPctPerSec > 0) || !s.driverAboard);
       }
     }
 

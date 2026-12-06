@@ -6,11 +6,12 @@ import { fromPerimeter, spreadOnPerimeter, toPerimeter, type EdgeRect } from './
  * `garage` = an upgrade is affordable (lit, pulsing); `garageIdle` = always-on, subdued (DESIGN §7).
  * `park`, `owner`, `gate` = objective markers (R4: the O2 park and scarf owner, the O3 test-drive gate).
  */
-export type ArrowKind = 'passenger' | 'destination' | 'cab' | 'garage' | 'garageIdle' | 'park' | 'owner' | 'gate';
+export type ArrowKind = 'passenger' | 'destination' | 'checkpoint' | 'cab' | 'garage' | 'garageIdle' | 'park' | 'owner' | 'gate';
 
 const ICON: Record<ArrowKind, string> = {
   passenger: '🙋',
   destination: '🏁',
+  checkpoint: '🚩',
   cab: '🚕',
   garage: '🔧',
   garageIdle: '🔧',

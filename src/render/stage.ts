@@ -10,6 +10,16 @@ export class Stage {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   private readonly fog: THREE.Fog;
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly sun: THREE.DirectionalLight;
+  private sunsetShown = 0;
+  private readonly day = { sun: new THREE.Color(lighting.sunColor), sky: new THREE.Color(lighting.hemiSky), ground: new THREE.Color(lighting.hemiGround), fog: new THREE.Color(lighting.fogColor) };
+  private readonly dusk = {
+    sun: new THREE.Color(lighting.sunset.sunColor),
+    sky: new THREE.Color(lighting.sunset.hemiSky),
+    ground: new THREE.Color(lighting.sunset.hemiGround),
+    fog: new THREE.Color(lighting.sunset.fogColor),
+  };
   width = 1;
   height = 1;
   pixelRatio = 1;
@@ -34,8 +44,10 @@ export class Stage {
     this.scene.fog = this.fog;
 
     const hemi = new THREE.HemisphereLight(lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity);
+    this.hemi = hemi;
     this.scene.add(hemi);
     const sun = new THREE.DirectionalLight(lighting.sunColor, lighting.sunIntensity);
+    this.sun = sun;
     const d = lighting.sunDirection;
     sun.position.set(d.x, d.y, d.z).normalize().multiplyScalar(50);
     this.scene.add(sun);
@@ -91,6 +103,21 @@ export class Stage {
       cam.far = far;
       cam.updateProjectionMatrix();
     }
+  }
+
+  /** Day (0) to golden hour (1) for the finale (DESIGN §9 O10). Writes only when the value changes. */
+  setSunset(k: number): void {
+    if (Math.abs(k - this.sunsetShown) < 0.004 && !(k === 1 && this.sunsetShown !== 1)) return;
+    this.sunsetShown = k;
+    const s = lighting.sunset;
+    this.sun.color.lerpColors(this.day.sun, this.dusk.sun, k);
+    this.sun.intensity = lighting.sunIntensity + (s.sunIntensity - lighting.sunIntensity) * k;
+    this.hemi.color.lerpColors(this.day.sky, this.dusk.sky, k);
+    this.hemi.groundColor.lerpColors(this.day.ground, this.dusk.ground, k);
+    this.hemi.intensity = lighting.hemiIntensity + (s.hemiIntensity - lighting.hemiIntensity) * k;
+    this.fog.color.lerpColors(this.day.fog, this.dusk.fog, k);
+    if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.fog.color);
+    this.renderer.setClearColor(this.fog.color);
   }
 
   render(): void {

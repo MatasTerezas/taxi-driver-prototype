@@ -39,21 +39,68 @@ void main() {
 }
 `;
 
+/** A glowing zone disc plus a light column, in one colour. */
+class Beacon {
+  readonly root = new THREE.Group();
+  readonly zone: THREE.Mesh;
+  readonly uniforms: { uTime: { value: number }; uColor: { value: THREE.Color } };
+
+  constructor(radius: number, height: number, color: number) {
+    this.uniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color(color) } };
+    const zoneGeo = new THREE.PlaneGeometry(radius * 2, radius * 2);
+    zoneGeo.rotateX(-Math.PI / 2);
+    this.zone = new THREE.Mesh(
+      zoneGeo,
+      new THREE.ShaderMaterial({ vertexShader: zoneVertex, fragmentShader: zoneFragment, uniforms: this.uniforms, transparent: true, depthWrite: false }),
+    );
+    this.zone.position.y = 0.07;
+    this.zone.renderOrder = 2;
+    // Thin column: marks the spot from afar without hiding the cab parked in the zone.
+    const beamGeo = new THREE.CylinderGeometry(radius * 0.22, radius * 0.3, height, 16, 1, true);
+    beamGeo.translate(0, height / 2, 0);
+    const beam = new THREE.Mesh(
+      beamGeo,
+      new THREE.ShaderMaterial({
+        vertexShader: zoneVertex,
+        fragmentShader: beamFragment,
+        uniforms: this.uniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+    beam.renderOrder = 3;
+    this.root.add(this.zone, beam);
+    this.root.visible = false;
+  }
+
+  /** Shows it at (x, z) with the zone scaled by `scale`, or hides it. */
+  set(visible: boolean, x: number, z: number, scale: number, time: number): void {
+    if (this.root.visible !== visible) this.root.visible = visible;
+    if (!visible) return;
+    this.uniforms.uTime.value = time;
+    if (this.zone.scale.x !== scale) this.zone.scale.set(scale, 1, scale);
+    this.root.position.x = x;
+    this.root.position.z = z;
+  }
+}
+
 /**
- * R2 route guidance (DESIGN §4): chevrons along the road path to the destination, scrolling toward it,
- * plus the glowing drop-off zone and a light column visible from afar. One draw call each.
- * Chevrons are anchored to the destination end, so they stay put on the road as the cab moves.
+ * R2 route guidance (DESIGN §4): chevrons along the road path to the next target, scrolling toward it, plus
+ * glowing beacons: the drop-off (two for a carpool, DESIGN §9 O9) and the next checkpoint (a ring to drive
+ * through, its own colour; the drop-off shows once the checkpoints are passed). Chevrons are anchored to the
+ * target end, so they stay put on the road as the cab moves; a carpool hides them while the order is the
+ * player's choice.
  */
 export class RouteView {
   readonly root = new THREE.Group();
   private readonly chevrons: THREE.InstancedMesh;
-  private readonly zone: THREE.Mesh;
-  private readonly beam: THREE.Mesh;
-  private readonly uniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color(palette.dropZone) } };
-  /** Polyline x/z pairs: cab, tile centres, zone centre. */
-  private readonly pts: Float32Array;
+  private readonly dest: Beacon;
+  private readonly dest2: Beacon;
+  private readonly via: Beacon;
   private time = 0;
-  /** Chevrons stop at the zone rim; inside, the glowing disc is the guide. */
+  private readonly pts: Float32Array;
   private readonly endClear: number;
   private readonly m = new THREE.Matrix4();
   private readonly pos = new THREE.Vector3();
@@ -91,38 +138,10 @@ export class RouteView {
     this.chevrons.renderOrder = 2;
     this.chevrons.count = 0;
 
-    const zoneGeo = new THREE.PlaneGeometry(rides.dropRadius * 2, rides.dropRadius * 2);
-    zoneGeo.rotateX(-Math.PI / 2);
-    this.zone = new THREE.Mesh(
-      zoneGeo,
-      new THREE.ShaderMaterial({
-        vertexShader: zoneVertex,
-        fragmentShader: zoneFragment,
-        uniforms: this.uniforms,
-        transparent: true,
-        depthWrite: false,
-      }),
-    );
-    this.zone.position.y = 0.07;
-    this.zone.renderOrder = 2;
-
-    // Thin column: marks the spot from afar without hiding the cab parked in the zone.
-    const beamGeo = new THREE.CylinderGeometry(rides.dropRadius * 0.22, rides.dropRadius * 0.3, t.beaconHeight, 16, 1, true);
-    beamGeo.translate(0, t.beaconHeight / 2, 0);
-    this.beam = new THREE.Mesh(
-      beamGeo,
-      new THREE.ShaderMaterial({
-        vertexShader: zoneVertex,
-        fragmentShader: beamFragment,
-        uniforms: this.uniforms,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      }),
-    );
-    this.beam.renderOrder = 3;
-    this.root.add(this.chevrons, this.zone, this.beam);
+    this.dest = new Beacon(rides.dropRadius, t.beaconHeight, palette.dropZone);
+    this.dest2 = new Beacon(rides.dropRadius, t.beaconHeight, palette.dropZone);
+    this.via = new Beacon(t.checkpointRadius, t.beaconHeight, palette.checkpoint);
+    this.root.add(this.chevrons, this.dest.root, this.dest2.root, this.via.root);
     this.root.visible = false;
   }
 
@@ -132,14 +151,21 @@ export class RouteView {
     if (this.root.visible !== visible) this.root.visible = visible;
     if (!visible || !dest) return;
     this.time += frameDt;
-    this.uniforms.uTime.value = this.time;
-    const s = r.plan.dropScale;
-    if (this.zone.scale.x !== s) this.zone.scale.set(s, 1, s);
-    this.zone.position.x = this.beam.position.x = dest.zoneX;
-    this.zone.position.z = this.beam.position.z = dest.zoneZ;
-
-    // Polyline: cab → centres of the route tiles after the cab's own → zone centre.
     const g = this.graph.grid;
+    const via = r.nextVia;
+    const viaX = via >= 0 ? g.centerX(this.graph.colOf(via)) : 0;
+    const viaZ = via >= 0 ? g.centerZ(this.graph.rowOf(via)) : 0;
+    const s = r.plan.dropScale;
+    this.via.set(via >= 0, viaX, viaZ, 1, this.time);
+    this.dest.set(via < 0, dest.zoneX, dest.zoneZ, s, this.time);
+    const d2 = r.dest2Spot;
+    this.dest2.set(via < 0 && d2 !== undefined, d2?.zoneX ?? 0, d2?.zoneZ ?? 0, s, this.time);
+    if (!r.guide) {
+      this.chevrons.count = 0;
+      return;
+    }
+
+    // Polyline: cab → centres of the route tiles after the cab's own → the target (checkpoint or zone).
     const pts = this.pts;
     let n = 0;
     pts[n++] = cabX;
@@ -149,8 +175,8 @@ export class RouteView {
       pts[n++] = g.centerX(this.graph.colOf(tile));
       pts[n++] = g.centerZ(this.graph.rowOf(tile));
     }
-    pts[n++] = dest.zoneX;
-    pts[n++] = dest.zoneZ;
+    pts[n++] = via >= 0 ? viaX : dest.zoneX;
+    pts[n++] = via >= 0 ? viaZ : dest.zoneZ;
     const count = n / 2;
 
     let total = 0;

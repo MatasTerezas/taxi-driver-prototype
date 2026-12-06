@@ -35,8 +35,27 @@ export const rideViewTuning = {
   chevronCarClear: 2.6,
   /** Light column over the drop-off zone, m. */
   beaconHeight: 16,
+  /** Checkpoint disc radius, m: about the road's width, since it counts on entering the tile. */
+  checkpointRadius: 4.5,
   /** Pickup ring line width, m. */
   pickupRingWidth: 0.35,
+};
+
+/** O6 cake box on the cab (DESIGN §9): size, place, and the spring that shows rough driving. */
+export const cakeTuning = {
+  size: 1.1,
+  /** Above the road and back from the cab centre, m (on the roof, behind the taxi sign). */
+  height: 1.62,
+  back: 0.7,
+  /** Tilt per m/s² of braking or sideways acceleration, rad, and its limit. */
+  tiltPerAccel: 0.012,
+  maxTilt: 0.45,
+  stiffness: 90,
+  damping: 9,
+  /** A lost slice: hop speed, m/s, a random tilt kick, rad/s, and gravity, m/s². */
+  hopSpeed: 3.2,
+  joltKick: 6,
+  gravity: 22,
 };
 
 /** Objective HUD and markers (R4, DESIGN §8–9). */
@@ -47,6 +66,11 @@ export const objectiveViewTuning = {
   /** Toast time, s, and how long the free-roam card stays (a tap closes it sooner), s. */
   toastTime: 2.6,
   freeRoamCardSec: 3,
+  /** The end-of-shift summary after the finale stays longer (a tap closes it), s. */
+  summaryCardSec: 8,
+  /** Finale confetti: pieces and how long the layer shows, s. */
+  confettiPieces: 70,
+  confettiSec: 4,
   /** Coin spin, rad/s, and bob height, m. */
   coinSpin: 4,
   coinBob: 0.18,

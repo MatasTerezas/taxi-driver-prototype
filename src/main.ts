@@ -7,7 +7,9 @@ import { footTuning } from './config/foot';
 import { juiceTuning } from './config/juice';
 import { ridesTuning } from './config/rides';
 import { shopTuning, type UpgradeId } from './config/shop';
-import { garageSignTuning, hudTuning, objectiveViewTuning, rideViewTuning } from './config/ui';
+import { FREE_ROAM_CARD } from './config/objectives';
+import { trafficTuning } from './config/traffic';
+import { cakeTuning, garageSignTuning, hudTuning, objectiveViewTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
 import { FixedLoop } from './core/loop';
 import { clamp, clamp01, lerp } from './core/math';
@@ -17,6 +19,7 @@ import { assignProgress, browserStorage, clearProgress, loadProgress, newProgres
 import { TIMING_KEY, TimingLog } from './game/timingLog';
 import { Input, type MenuKeys } from './input/input';
 import { shadowTexture } from './render/blobShadow';
+import { CakeView } from './render/cakeView';
 import { CameraRig, type CameraTarget } from './render/cameraRig';
 import { CarView } from './render/carView';
 import { GarageView } from './render/garageView';
@@ -27,6 +30,7 @@ import { RouteView } from './render/routeView';
 import { Smoke } from './render/smoke';
 import { Stage } from './render/stage';
 import { TireMarks } from './render/tireMarks';
+import { TrafficView } from './render/trafficView';
 import { buildTownView } from './render/townView';
 import { WalkerView } from './render/walkerView';
 import { EdgeArrows } from './ui/edgeArrows';
@@ -82,6 +86,8 @@ const passengerView = new PassengerView(ridesTuning.passengerPool, ridesTuning, 
 const routeView = new RouteView(game.graph, ridesTuning, rideViewTuning);
 const garageView = new GarageView(grid, garageSignTuning);
 const objectiveView = new ObjectiveView(runner.coinLive.length, objectiveViewTuning);
+const trafficView = new TrafficView(trafficTuning.pool, shadowTexture());
+const cakeView = new CakeView(cakeTuning);
 carView.setPaint(game.garage.paintColor());
 // The Blender cab (26 KB, plus the glTF loader in its own ~21 KB gz chunk) loads in the background; the
 // greybox cab drives until it arrives and stays if loading fails, so the model never delays the first
@@ -99,6 +105,8 @@ stage.scene.add(
   tireMarks.mesh,
   routeView.root,
   carView.root,
+  trafficView.root,
+  cakeView.root,
   walkerView.root,
   passengerView.root,
   ringView.mesh,
@@ -117,7 +125,7 @@ const audio = new GameAudio();
 const rig = new CameraRig(stage.camera, cameraTuning);
 // Passengers or the destination, plus the cab, the garage and one objective marker.
 const arrowLayer = el('edge-arrows');
-const arrows = new EdgeArrows(arrowLayer, ridesTuning.maxHailing + 4, stage.camera, hudTuning);
+const arrows = new EdgeArrows(arrowLayer, ridesTuning.maxHailing + 5, stage.camera, hudTuning);
 let arrowPulse = false;
 const rideHud = new RideHud(frame, hudTuning);
 rideHud.setMoney(wallet.money, false, wallet.money > 0 || wallet.ridesDone > 0);
@@ -171,8 +179,15 @@ function updateArrows(): void {
   const h = stage.height;
   arrows.begin();
   if (r.phase === 'riding') {
+    // A checkpoint first (the drop-off shows once they're passed); a carpool points at both stops.
+    const via = r.nextVia;
     const d = r.destSpot;
-    if (d) arrows.point(d.zoneX, d.zoneZ, 'destination', w, h);
+    const d2 = r.dest2Spot;
+    if (via >= 0) arrows.point(grid.centerX(game.graph.colOf(via)), grid.centerZ(game.graph.rowOf(via)), 'checkpoint', w, h);
+    else {
+      if (d) arrows.point(d.zoneX, d.zoneZ, 'destination', w, h);
+      if (d2) arrows.point(d2.zoneX, d2.zoneZ, 'destination', w, h);
+    }
   } else if (r.phase === 'search') {
     for (const p of r.passengers) if (p.state === 'hailing') arrows.point(p.x, p.z, 'passenger', w, h);
   }
@@ -300,6 +315,8 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 // --- Loop ---
 let debugTick: ((frameDt: number) => void) | null = null;
+/** Cake slices lost so far this ride, as last shown (a new loss jolts the box). */
+let cakeSlices = 0;
 
 const loop = new FixedLoop({
   step(dt) {
@@ -340,13 +357,31 @@ const loop = new FixedLoop({
 
     const re = game.rides.events;
     if (re.boardStart) audio.chime();
-    if (re.boarded) audio.door();
+    if (re.boarded) {
+      audio.door();
+      cakeSlices = 0;
+    }
+    if (re.viaPassed) audio.checkpoint();
+    if (re.early) objHud.toast('⏱ Early bonus!');
+    if (re.firstStop) objHud.toast('👋 One friend out!');
+    // O6 cake: a lost slice hops the box, squishes and pops over the cab (DESIGN §9 cargo).
+    const lost = game.rides.phase === 'riding' ? game.rides.tip.slicesLost : 0;
+    if (lost > cakeSlices) {
+      cakeView.jolt();
+      audio.squish();
+      const at = toScreen(game.car.x, 2.5, game.car.z);
+      objHud.pop('−1 🍰', at.x, at.y);
+    }
+    cakeSlices = lost;
     const paid = re.paidFare + re.paidTip;
 
     const car = game.car;
     const driving = game.mode === 'drive';
     carView.update(car, alpha, frameDt);
     walkerView.update(game, alpha, frameDt);
+    trafficView.update(game.traffic, alpha);
+    cakeView.update(game.rides.phase === 'riding' && game.rides.rule === 'careful', car, alpha, frameDt);
+    stage.setSunset(runner.sunset);
     ringView.update(game, frameDt);
     if (!paused) {
       const sliding = driving && car.sliding;
@@ -432,7 +467,10 @@ function handleObjectiveEvents(): void {
   if (oe.completed) {
     objHud.done(runner.doneName);
     audio.purchase();
-    if (!runner.current) objHud.showFreeRoamCard();
+    if (!runner.current) {
+      const summary = runner.endCard !== FREE_ROAM_CARD;
+      objHud.showFreeRoamCard(runner.endCard, summary ? objectiveViewTuning.summaryCardSec : objectiveViewTuning.freeRoamCardSec);
+    }
   }
   if (oe.started || oe.completed) {
     persist();
@@ -450,6 +488,8 @@ function handleObjectiveEvents(): void {
     persist();
   }
   if (oe.gate) objectiveView.flashGate();
+  if (oe.confetti) objHud.confetti();
+  if (oe.buzzer) audio.buzzer();
   if (oe.nudge) objHud.nudge();
   if (oe.assist) audio.chime();
   if (oe.teleport) snapCamera();

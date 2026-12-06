@@ -36,6 +36,16 @@ export const lighting = {
   fogStartBeyondFocus: 25,
   fogEndBeyondFocus: 110,
   background: 0xbfe3ee,
+  /** O10 finale and the free roam after it (DESIGN §9): golden-hour light, eased in by the runner. */
+  sunset: {
+    sunColor: 0xffc48f,
+    sunIntensity: 2.0,
+    hemiSky: 0xe9dcf0,
+    hemiGround: 0xb89a8a,
+    hemiIntensity: 1.2,
+    fogColor: 0xf5b48f,
+    background: 0xf5b48f,
+  },
 };
 
 /** Greybox palette: warm pastels, one source of truth until the palette texture lands. */
@@ -64,6 +74,15 @@ export const palette = {
   smoke: 0xf4f4f4,
   /** Passenger outfits (placeholder capsules); picked per passenger. */
   passengers: [0xe86a92, 0x3fb59a, 0x9b6ad6, 0xf08a3c, 0x4aa3df],
+  /** Passenger types (DESIGN §7 table): a fixed outfit each; regulars and friends pick from `passengers`. */
+  passengerKinds: { hurry: 0x34466e, thrill: 0xff5fa2, careful: 0xb9a3e3, photographer: 0x2f8f83, vip: 0x2b2b33 } as Record<string, number>,
+  vipHat: 0x1d1d22,
+  /** Traffic placeholder cars (pastel, so the yellow cab stays the hero) and their roofs. */
+  traffic: [0x8ecae6, 0xf4a261, 0xa8dadc, 0xe9c46a, 0xcdb4db, 0x90be6d],
+  trafficRoof: 0xf4f1ea,
+  /** O6 cake box. */
+  cakeBox: 0xffd6e5,
+  cakeRibbon: 0xe8577e,
   passengerHead: 0xf2c9a8,
   hailBubble: 0xffffff,
   hailText: 0xe0533d,
@@ -71,6 +90,8 @@ export const palette = {
   pickupRingActive: 0xffe066,
   route: 0x39d7ff,
   dropZone: 0x5be37d,
+  /** Route checkpoints (drive through): warm, unlike the green drop-off. */
+  checkpoint: 0xffb347,
   /** Objectives (R4): intro coin trail, the O2 scarf owner, the O3 test-drive gate. */
   coin: 0xf6c032,
   ownerCoat: 0x8a6ad6,

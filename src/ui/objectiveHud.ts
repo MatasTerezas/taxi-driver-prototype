@@ -1,4 +1,5 @@
-import { FREE_ROAM_CARD, objectiveTiming } from '../config/objectives';
+import { objectiveTiming } from '../config/objectives';
+import { palette } from '../config/render';
 import type { objectiveViewTuning } from '../config/ui';
 import type { ObjectiveRunner } from '../game/objectives';
 import { el } from './hud';
@@ -20,6 +21,10 @@ export class ObjectiveHud {
   private readonly card = el('obj-card');
   private readonly cardLines = el('obj-card-lines');
   private readonly introTitle = el('intro-title');
+  private readonly confettiLayer = el('confetti');
+  private confettiTime = 0;
+  private endLines: readonly string[] = [];
+  private endSec = 0;
   readonly callButton = el<HTMLButtonElement>('btn-call');
 
   private shownHint = -1;
@@ -63,8 +68,33 @@ export class ObjectiveHud {
     this.doneTime = objectiveTiming.doneBannerSec;
   }
 
-  showFreeRoamCard(): void {
+  /** The card after the last objective: "Shift done!", or the end-of-shift summary after the finale. */
+  showFreeRoamCard(lines: readonly string[], seconds: number): void {
+    this.endLines = lines;
+    this.endSec = seconds;
     this.freeRoamDelay = objectiveTiming.doneBannerSec;
+  }
+
+  /** Finale confetti (DESIGN §9 O10): pieces built on first use, one CSS animation each. */
+  confetti(): void {
+    const layer = this.confettiLayer;
+    if (layer.childElementCount === 0) {
+      const colors = [palette.cabBody, palette.dropZone, palette.route, palette.checkpoint, ...palette.passengers];
+      for (let i = 0; i < this.t.confettiPieces; i++) {
+        const piece = document.createElement('i');
+        const c = colors[i % colors.length] ?? palette.cabBody;
+        piece.style.left = `${Math.random() * 100}%`;
+        piece.style.background = `#${c.toString(16).padStart(6, '0')}`;
+        piece.style.setProperty('--dur', `${(1.8 + Math.random() * 1.6).toFixed(2)}s`);
+        piece.style.setProperty('--delay', `${(Math.random() * 0.8).toFixed(2)}s`);
+        piece.style.setProperty('--drift', `${Math.round((Math.random() - 0.5) * 160)}px`);
+        layer.appendChild(piece);
+      }
+    }
+    layer.classList.add('hidden');
+    void layer.offsetWidth; // restart the animations
+    layer.classList.remove('hidden');
+    this.confettiTime = this.t.confettiSec;
   }
 
   closeFreeRoamCard(): void {
@@ -83,7 +113,11 @@ export class ObjectiveHud {
     this.freeRoamCard = Math.max(0, this.freeRoamCard - frameDt);
     if (this.freeRoamDelay > 0) {
       this.freeRoamDelay -= frameDt;
-      if (this.freeRoamDelay <= 0) this.freeRoamCard = this.t.freeRoamCardSec;
+      if (this.freeRoamDelay <= 0) this.freeRoamCard = this.endSec;
+    }
+    if (this.confettiTime > 0) {
+      this.confettiTime -= frameDt;
+      if (this.confettiTime <= 0) this.confettiLayer.classList.add('hidden');
     }
     if (this.toastTime > 0) {
       this.toastTime -= frameDt;
@@ -103,7 +137,7 @@ export class ObjectiveHud {
       this.cardOn = card;
       if (card) {
         const s = r.stepData;
-        const lines = s?.kind === 'card' ? s.lines : FREE_ROAM_CARD;
+        const lines = s?.kind === 'card' ? s.lines : this.endLines;
         this.cardLines.replaceChildren(
           ...lines.map((l) => {
             const p = document.createElement('p');
@@ -122,12 +156,16 @@ export class ObjectiveHud {
       this.banner.classList.toggle('hidden', !showBanner);
     }
     if (showBanner) {
-      const key = this.doneTime > 0 ? `done:${this.doneName}` : data && data.id !== 'intro' ? data.id : '';
+      // O8 shows its clock in the title, whole seconds (DESIGN §9 Rush Hour).
+      const clock = r.countdown >= 0 && this.doneTime <= 0 ? Math.ceil(r.countdown) : -1;
+      const key = this.doneTime > 0 ? `done:${this.doneName}` : data && data.id !== 'intro' ? `${data.id}:${clock}` : '';
       if (key !== this.titleKey) {
         this.titleKey = key;
         this.title.classList.toggle('hidden', key === '');
         this.title.classList.toggle('done', this.doneTime > 0);
-        this.title.textContent = this.doneTime > 0 ? `✓ ${this.doneName}` : data ? data.name : '';
+        this.title.classList.toggle('clock', clock >= 0 && clock <= 10);
+        const name = data ? (clock >= 0 ? `${data.name} ⏰ ${clock}s` : data.name) : '';
+        this.title.textContent = this.doneTime > 0 ? `✓ ${this.doneName}` : name;
       }
     }
     if (r.hintVersion !== this.shownHint) {

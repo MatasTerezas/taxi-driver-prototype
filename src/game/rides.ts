@@ -232,6 +232,11 @@ export class RideSystem {
     return this.dest >= 0 ? this.spots[this.dest] : undefined;
   }
 
+  /** Tip rule of the ride in progress (HUD). */
+  get rule(): TipRuleId {
+    return this.activeRule;
+  }
+
   get dest2Spot(): CurbSpot | undefined {
     return this.dest2 >= 0 ? this.spots[this.dest2] : undefined;
   }

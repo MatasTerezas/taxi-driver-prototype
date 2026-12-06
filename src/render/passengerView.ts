@@ -18,6 +18,8 @@ export class PassengerView {
   private readonly bubble: THREE.InstancedMesh;
   private readonly shadow: THREE.InstancedMesh;
   private readonly ring: THREE.InstancedMesh;
+  /** VIP top hat (DESIGN §7 look); hidden for everyone else. */
+  private readonly hat: THREE.InstancedMesh;
   private readonly meshes: THREE.InstancedMesh[] = [];
   private readonly n: number;
   private time = 0;
@@ -36,6 +38,9 @@ export class PassengerView {
   private readonly ringIdle = new THREE.Color(palette.pickupRing);
   private readonly ringActive = new THREE.Color(palette.pickupRingActive);
   private readonly outfit: THREE.Color[] = palette.passengers.map((c) => new THREE.Color(c));
+  private readonly kindOutfit = new Map(Object.entries(palette.passengerKinds).map(([k, c]) => [k, new THREE.Color(c)]));
+  /** Instances: one figure per passenger slot, then one per slot for a carpool friend standing beside them. */
+  private readonly slots: number;
 
   constructor(
     poolSize: number,
@@ -43,7 +48,8 @@ export class PassengerView {
     private readonly t: RideViewTuning,
     shadowMap: THREE.Texture,
   ) {
-    this.n = poolSize;
+    this.n = poolSize * 2;
+    this.slots = poolSize;
     const bodyGeo = new THREE.CapsuleGeometry(0.32, 0.66, 4, 10);
     bodyGeo.translate(0, 0.65, 0);
     this.body = this.instanced(bodyGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }));
@@ -76,6 +82,9 @@ export class PassengerView {
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }),
     );
     this.ring.renderOrder = 1;
+    const hatGeo = new THREE.CylinderGeometry(0.2, 0.22, 0.34, 10);
+    hatGeo.translate(0, 1.84, 0);
+    this.hat = this.instanced(hatGeo, new THREE.MeshLambertMaterial({ color: palette.vipHat }));
     // Instance colours (outfits, ring highlight) need the attribute to exist before first render.
     for (let i = 0; i < this.n; i++) {
       this.body.setColorAt(i, this.outfit[0] ?? this.ringIdle);
@@ -94,8 +103,9 @@ export class PassengerView {
     const bubbleW = viewWidth * this.t.hailIconScreenFraction;
     const pr = this.rides.pickupRadius;
 
-    for (let i = 0; i < this.n; i++) {
+    for (let i = 0; i < this.slots; i++) {
       const p = r.passengers[i];
+      this.hide(i + this.slots);
       if (!p || p.state === 'inactive' || p.state === 'aboard') {
         this.hide(i);
         continue;
@@ -110,31 +120,13 @@ export class PassengerView {
       if (p.state === 'boarding') s = 1 - 0.7 * Math.max(0, (p.timer / p.duration - 0.7) / 0.3);
       const bob = p.walking ? Math.abs(Math.sin(phase * 11)) * 0.1 : hailing ? Math.abs(Math.sin(phase * 4)) * 0.05 : 0;
 
-      const outfit = this.outfit[Math.floor(p.look * this.outfit.length) % this.outfit.length] ?? this.ringIdle;
-      this.body.setColorAt(i, outfit);
-      this.arm.setColorAt(i, outfit);
-
-      // Figure transform: position, yaw, scale.
-      this.pos.set(x, bob, z);
-      this.q.setFromAxisAngle(this.up, p.yaw);
-      this.scl.setScalar(s);
-      this.world.compose(this.pos, this.q, this.scl);
-      this.body.setMatrixAt(i, this.world);
-      this.local.makeTranslation(0, 1.5, 0);
-      this.head.setMatrixAt(i, this.m.multiplyMatrices(this.world, this.local));
-
-      // Arm: raised and waving while hailing, hanging otherwise.
       const raise = hailing && showHail ? Math.PI * 0.85 + Math.sin(phase * 9) * 0.35 : 0.15;
-      this.pos.set(0.36, 1.12, 0);
-      this.qSpin.setFromAxisAngle(this.fwd, raise);
-      this.scl.setScalar(1);
-      this.local.compose(this.pos, this.qSpin, this.scl);
-      this.arm.setMatrixAt(i, this.m.multiplyMatrices(this.world, this.local));
-
-      this.pos.set(x, 0, z);
-      this.q.identity();
-      this.scl.setScalar(s);
-      this.shadow.setMatrixAt(i, this.m.compose(this.pos, this.q, this.scl));
+      this.figure(i, p.kind, p.look, x, bob, z, p.yaw, s, raise);
+      if (p.group > 1 && (hailing || p.state === 'boarding')) {
+        // The carpool friend stands beside them along the kerb, waving out of step.
+        const side = 0.95;
+        this.figure(i + this.slots, p.kind, (p.look + 0.5) % 1, x + Math.cos(p.yaw) * side, bob, z - Math.sin(p.yaw) * side, p.yaw, s, hailing && showHail ? Math.PI * 0.85 + Math.sin(phase * 9 + 1.5) * 0.35 : 0.15);
+      }
 
       if (hailing && showHail) {
         // Bubble: camera-facing, constant screen size, a little wiggle so it reads as "waving".
@@ -159,7 +151,32 @@ export class PassengerView {
     this.flush();
   }
 
+  /** One figure: body, head, arm (raised by `raise`), shadow and the VIP hat. */
+  private figure(i: number, kind: string, look: number, x: number, y: number, z: number, yaw: number, s: number, raise: number): void {
+    const outfit = this.kindOutfit.get(kind) ?? this.outfit[Math.floor(look * this.outfit.length) % this.outfit.length] ?? this.ringIdle;
+    this.body.setColorAt(i, outfit);
+    this.arm.setColorAt(i, outfit);
+    this.pos.set(x, y, z);
+    this.q.setFromAxisAngle(this.up, yaw);
+    this.scl.setScalar(s);
+    this.world.compose(this.pos, this.q, this.scl);
+    this.body.setMatrixAt(i, this.world);
+    this.hat.setMatrixAt(i, kind === 'vip' ? this.world : this.zero);
+    this.local.makeTranslation(0, 1.5, 0);
+    this.head.setMatrixAt(i, this.m.multiplyMatrices(this.world, this.local));
+    this.pos.set(0.36, 1.12, 0);
+    this.qSpin.setFromAxisAngle(this.fwd, raise);
+    this.scl.setScalar(1);
+    this.local.compose(this.pos, this.qSpin, this.scl);
+    this.arm.setMatrixAt(i, this.m.multiplyMatrices(this.world, this.local));
+    this.pos.set(x, 0, z);
+    this.q.identity();
+    this.scl.setScalar(s);
+    this.shadow.setMatrixAt(i, this.m.compose(this.pos, this.q, this.scl));
+  }
+
   private hide(i: number): void {
+    this.hat.setMatrixAt(i, this.zero);
     this.body.setMatrixAt(i, this.zero);
     this.head.setMatrixAt(i, this.zero);
     this.arm.setMatrixAt(i, this.zero);

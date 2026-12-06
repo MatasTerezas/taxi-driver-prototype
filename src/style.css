@@ -193,6 +193,61 @@ body {
   color: #8ff0a4;
 }
 
+/* Cake slices (careful, VIP) or the rush-hour streak multiplier. */
+#ride-extra {
+  margin-left: 8px;
+  font-size: 14px;
+}
+
+#ride-extra.hit {
+  animation: extra-hit 0.45s ease-out;
+}
+
+@keyframes extra-hit {
+  0% {
+    color: #ff6b6b;
+    transform: scale(1.5);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.edge-arrow.checkpoint {
+  background: #ffb347;
+}
+
+.edge-arrow.checkpoint .edge-arrow-pointer::after {
+  border-left-color: #ffb347;
+}
+
+/* Finale confetti (DESIGN §9 O10): a fixed set of pieces, one CSS animation, shown for a few seconds. */
+#confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 6;
+}
+
+#confetti i {
+  position: absolute;
+  top: -20px;
+  width: 9px;
+  height: 14px;
+  border-radius: 2px;
+  animation: confetti-fall var(--dur) linear var(--delay) both;
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate(var(--drift), 110vh) rotate(720deg);
+  }
+}
+
 #ride-pill.draining #ride-tip {
   color: #ffb27a;
 }
@@ -918,6 +973,11 @@ body {
 .edge-arrow.owner,
 .edge-arrow.gate {
   background: #ffd1e0;
+}
+
+/* O8: the last ten seconds of the clock. */
+#obj-title.clock {
+  color: #ff7a59;
 }
 
 #edge-arrows.pulse .edge-arrow:not(.garageIdle) {

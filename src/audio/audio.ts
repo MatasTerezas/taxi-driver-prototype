@@ -121,6 +121,24 @@ export class GameAudio {
     this.noiseBurst(0.12, 'highpass', 4000, 0.05);
   }
 
+  /** A route checkpoint passed: a bright two-note ding. */
+  checkpoint(): void {
+    this.blip(988, 0, 0.1, 0.12);
+    this.blip(1480, 0.06, 0.16, 0.12);
+  }
+
+  /** O6: a cake slice lost: a soft low squish. */
+  squish(): void {
+    this.noiseBurst(0.18, 'lowpass', 600, 0.22);
+    this.blip(150, 0, 0.16, 0.1);
+  }
+
+  /** O8: the rush-hour buzzer. */
+  buzzer(): void {
+    this.blip(330, 0, 0.32, 0.14);
+    this.blip(262, 0.3, 0.45, 0.14);
+  }
+
   /** Can't afford it: one soft low "bonk". */
   deny(): void {
     this.blip(196, 0, 0.14, 0.12);
