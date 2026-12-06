@@ -356,6 +356,7 @@ if (new URLSearchParams(location.search).has('debug')) {
         rideHud.setMoney(0, false, false);
         shopPanel.refresh(wallet.money);
       },
+      poseCab: (pose) => carView.setPoseOverride(pose),
     });
   });
 }

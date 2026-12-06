@@ -27,9 +27,10 @@ export function tuningSnapshot(): Record<string, unknown> {
 
 /**
  * Slider values survive reloads in ?debug only; the normal game always runs the config defaults.
- * v2: phase 4 rebased the car (maxSpeed 23 → 12, fractions); v1 slider values would silently undo that.
+ * The key changes whenever the base tuning is rebased, so old slider values can't silently undo it:
+ * v2 = phase 4 (maxSpeed 23 → 12, fractions), v3 = phase 5 (Lv0 = old Lv1, absolute Lv5 targets).
  */
-const STORAGE_KEY = 'taxi-debug-tuning-v2';
+const STORAGE_KEY = 'taxi-debug-tuning-v3';
 
 type Groups = Record<string, Record<string, unknown>>;
 
@@ -79,6 +80,8 @@ export interface DebugHooks {
   giveCoupon(): void;
   /** Clears the saved money and upgrades (not the debug sliders). */
   resetProgress(): void;
+  /** Pins the cab body at a roll and pitch (rad), or null to release it (wheel-clipping checks). */
+  poseCab(pose: { roll: number; pitch: number } | null): void;
 }
 
 /**
@@ -87,7 +90,11 @@ export interface DebugHooks {
  */
 export function startDebug(frame: HTMLElement, hooks: DebugHooks): (frameDt: number) => void {
   // Console handle for inspecting state on a phone or in the headless smoke test (?debug only).
-  (window as unknown as { taxiDebug: DebugHooks }).taxiDebug = hooks;
+  // `tuning` exposes the live config objects, so scripted checks can zoom the camera or retune.
+  (window as unknown as { taxiDebug: DebugHooks & { tuning: Record<string, unknown> } }).taxiDebug = {
+    ...hooks,
+    tuning: tuningSnapshot(),
+  };
 
   const stats = document.createElement('div');
   stats.id = 'debug-stats';

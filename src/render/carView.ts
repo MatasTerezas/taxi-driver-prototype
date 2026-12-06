@@ -29,6 +29,16 @@ interface Spring {
   velocity: number;
 }
 
+/** A wheel in the body's frame: its mesh and its rest axle position. */
+interface Wheel {
+  mesh: THREE.Object3D;
+  x: number;
+  /** Axle height at rest = wheel radius (the tyre touches the ground). */
+  y: number;
+  z: number;
+  front: boolean;
+}
+
 const SPRING_MAX_DT = 1 / 120;
 
 /** Name of the cab's one repaintable material (DESIGN §13): the Blender cab must use the same name. */
@@ -36,7 +46,9 @@ export const PAINT_MATERIAL_NAME = 'Paint';
 
 /**
  * The cab with visual-only body motion (DESIGN §6.2): it leans in turns, squats on throttle and
- * dives on braking. The simulation never sees these springs. It starts as a greybox placeholder
+ * dives on braking. The simulation never sees these springs. The wheels ride in the body's frame with a
+ * visual suspension, so roll, pitch and the purchase pulse can never push a wheel through the body
+ * (see `placeWheels`). It starts as a greybox placeholder
  * (instant, no download) and swaps to the Blender model once `useModel` gets it (DESIGN §13);
  * if that never happens the placeholder simply stays. Body panels use one material named "Paint"
  * whose colour the shop sets (DESIGN §7, §13); everything else shares one vertex-colour material.
@@ -44,10 +56,14 @@ export const PAINT_MATERIAL_NAME = 'Paint';
 export class CarView {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
-  /** Wheels that roll, and the subset that also steers (front). */
-  private spinWheels: THREE.Object3D[] = [];
-  private steerWheels: THREE.Object3D[] = [];
+  /** All four wheels roll; the front pair also steers. Children of `body`. */
+  private wheels: Wheel[] = [];
   private wheelRadius = 0.36;
+  /** Largest |x| and |z| of the axles, for the roll/pitch budget. */
+  private wheelHalfTrack = 0.92;
+  private wheelHalfBase = 1.25;
+  /** ?debug: hold the body at a fixed roll and pitch (wheel-clipping checks). */
+  private poseOverride: { roll: number; pitch: number } | null = null;
   /** Placeholder meshes, removed when the model arrives. */
   private readonly placeholder: THREE.Mesh[] = [];
   private readonly brakeMat: THREE.MeshBasicMaterial;
@@ -79,16 +95,12 @@ export class CarView {
     const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.32, 10);
     wheelGeo.rotateZ(Math.PI / 2);
     const wheelMat = new THREE.MeshLambertMaterial({ color: palette.cabTrim });
-    const rearGeo = mergeGeometries([wheelGeo.clone().translate(0.92, 0.36, -1.25), wheelGeo.clone().translate(-0.92, 0.36, -1.25)]);
-    this.addPlaceholder(this.root, new THREE.Mesh(rearGeo, wheelMat));
-    for (const side of [1, -1]) {
-      const w = new THREE.Mesh(wheelGeo, wheelMat);
-      w.position.set(0.92 * side, 0.36, 1.25);
-      // Steer about Y, then spin about the steered axle.
-      w.rotation.order = 'YXZ';
-      this.spinWheels.push(w);
-      this.steerWheels.push(w);
-      this.addPlaceholder(this.root, w);
+    for (const z of [1.25, -1.25]) {
+      for (const side of [1, -1]) {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        this.addWheel(w, 0.92 * side, 0.36, z, z > 0);
+        this.placeholder.push(w);
+      }
     }
 
     const lightGeo = mergeGeometries([
@@ -107,6 +119,25 @@ export class CarView {
     parent.add(mesh);
   }
 
+  private addWheel(mesh: THREE.Object3D, x: number, y: number, z: number, front: boolean): void {
+    mesh.position.set(x, y, z);
+    // Steer about Y, then spin about the steered axle.
+    mesh.rotation.order = 'YXZ';
+    this.body.add(mesh);
+    this.wheels.push({ mesh, x, y, z, front });
+    this.wheelHalfTrack = 0;
+    this.wheelHalfBase = 0;
+    for (const w of this.wheels) {
+      this.wheelHalfTrack = Math.max(this.wheelHalfTrack, Math.abs(w.x));
+      this.wheelHalfBase = Math.max(this.wheelHalfBase, Math.abs(w.z));
+    }
+  }
+
+  /** ?debug: pin the body at this roll and pitch (rad), or null to follow the springs again. */
+  setPoseOverride(pose: { roll: number; pitch: number } | null): void {
+    this.poseOverride = pose;
+  }
+
   /**
    * Swaps the placeholder for the Blender cab. Same groups, so springs, the purchase pulse and paint
    * keep working; the paint material instance is reused, so the current colour carries over.
@@ -119,17 +150,26 @@ export class CarView {
     }
     this.placeholder.length = 0;
     this.body.add(new THREE.Mesh(parts.body, this.paint), new THREE.Mesh(parts.trim, this.palette), new THREE.Mesh(parts.brakeLights, this.brakeMat));
-    this.spinWheels = [];
-    this.steerWheels = [];
-    for (const w of parts.wheels) {
-      const mesh = new THREE.Mesh(w.geometry, this.palette);
-      mesh.position.set(w.x, w.y, w.z);
-      mesh.rotation.order = 'YXZ';
-      this.root.add(mesh);
-      this.spinWheels.push(mesh);
-      if (w.front) this.steerWheels.push(mesh);
-    }
+    this.wheels = [];
+    for (const w of parts.wheels) this.addWheel(new THREE.Mesh(w.geometry, this.palette), w.x, w.y, w.z, w.front);
     this.wheelRadius = parts.wheelRadius;
+  }
+
+  private readonly pose = { roll: 0, pitch: 0, lift: 0 };
+
+  /** Body roll/pitch/lift and per-wheel suspension (see `suspensionPose`). */
+  private placeWheels(roll: number, pitch: number): void {
+    const p = this.pose;
+    suspensionPose(roll, pitch, this.wheelHalfTrack, this.wheelHalfBase, this.wheelRadius, this.t, p);
+    this.body.rotation.z = p.roll;
+    this.body.rotation.x = p.pitch;
+    this.body.position.y = p.lift;
+    const t = this.t;
+    for (const w of this.wheels) {
+      const y = wheelAxleY(w.x, w.z, w.y, p.roll, p.pitch, p.lift);
+      // Safety net only: the pose budget already keeps y inside these limits.
+      w.mesh.position.y = clamp(y, w.y - t.wheelDroopMax, w.y + t.wheelCompressMax);
+    }
   }
 
   /** Repaints the cab instantly (shop). */
@@ -159,8 +199,8 @@ export class CarView {
       stepSpring(this.pitch, pitchTarget, t.bodySpringStiffness, t.bodySpringDamping, dt);
       remaining -= dt;
     }
-    this.body.rotation.z = this.roll.value;
-    this.body.rotation.x = this.pitch.value;
+    const pose = this.poseOverride;
+    this.placeWheels(pose ? pose.roll : this.roll.value, pose ? pose.pitch : this.pitch.value);
 
     if (this.pulseLeft > 0) {
       this.pulseLeft = Math.max(0, this.pulseLeft - frameDt);
@@ -172,8 +212,10 @@ export class CarView {
 
     const steer = clamp(car.yawRate * t.wheelSteerPerYawRate * Math.sign(car.forwardSpeed || 1), -t.wheelSteerMax, t.wheelSteerMax);
     this.wheelSpin += (car.forwardSpeed / this.wheelRadius) * frameDt;
-    for (const w of this.spinWheels) w.rotation.x = this.wheelSpin;
-    for (const w of this.steerWheels) w.rotation.y = steer;
+    for (const w of this.wheels) {
+      w.mesh.rotation.x = this.wheelSpin;
+      if (w.front) w.mesh.rotation.y = steer;
+    }
 
     const braking = car.handbrakeStopping || (car.speed > 0.5 && car.accelForward * Math.sign(car.forwardSpeed) < -8);
     if (braking !== this.brakeOn) {
@@ -181,6 +223,49 @@ export class CarView {
       this.brakeMat.color.setHex(braking ? 0xff3b30 : 0x8a2a2a);
     }
   }
+}
+
+/**
+ * Visual suspension, the reason wheels never clip. Rotating the body about its base lowers one side by
+ * up to halfTrack·sin(roll) + halfBase·sin(pitch) (~0.26 m at full lean and dive), far more than the
+ * ~0.03 m the model leaves above each tyre. So:
+ *  1. Roll and pitch together are scaled down if the hanging wheel would need more than `wheelDroopMax`.
+ *  2. The body lifts by whatever would push a wheel past `wheelCompressMax`: it leans on its outer wheels.
+ *  3. Each wheel, a child of the body, slides along the body's up axis until its tyre touches the ground.
+ * The body shell and the wheels move together, so the purchase pulse can't clip either. No allocation.
+ */
+export function suspensionPose(
+  roll: number,
+  pitch: number,
+  halfTrack: number,
+  halfBase: number,
+  radius: number,
+  t: Pick<CarTuning, 'wheelCompressMax' | 'wheelDroopMax'>,
+  out: { roll: number; pitch: number; lift: number },
+): void {
+  // Worst corner's drop with the body pivoting at ground level; the opposite corner rises as much.
+  const reach = halfTrack * Math.abs(Math.sin(roll)) + halfBase * Math.abs(Math.sin(pitch));
+  // With lift L = reach − c, the far corner hangs reach + L = 2·reach − c: keep that ≤ droop.
+  const budget = (t.wheelDroopMax + t.wheelCompressMax) / 2;
+  // 0.98: room for the second-order terms the small-angle estimate above leaves out.
+  const k = reach > budget ? (0.98 * budget) / reach : 1;
+  const r = (out.roll = roll * k);
+  const p = (out.pitch = pitch * k);
+  // Exact rise needed at the worst corner with no lift.
+  let rise = -Infinity;
+  for (let sx = -1; sx <= 1; sx += 2) {
+    for (let sz = -1; sz <= 1; sz += 2) rise = Math.max(rise, wheelAxleY(sx * halfTrack, sz * halfBase, radius, r, p, 0) - radius);
+  }
+  // Lifting the body by L lowers every axle (in the body frame) by L / (cos roll · cos pitch).
+  out.lift = Math.max(0, (rise - t.wheelCompressMax) * Math.cos(r) * Math.cos(p));
+}
+
+/**
+ * Axle height in the body frame that puts the tyre on the ground, for a body rolled by `roll` (about z),
+ * pitched by `pitch` (about x, three.js XYZ order) and lifted by `lift`. Solves world y of the axle = r.
+ */
+export function wheelAxleY(x: number, z: number, r: number, roll: number, pitch: number, lift: number): number {
+  return ((r - lift + z * Math.sin(pitch)) / Math.cos(pitch) - x * Math.sin(roll)) / Math.cos(roll);
 }
 
 function stepSpring(s: Spring, target: number, k: number, d: number, dt: number): void {

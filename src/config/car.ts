@@ -120,6 +120,15 @@ export const carTuning = {
   pitchMax: 0.09,
   bodySpringStiffness: 160,
   bodySpringDamping: 14,
+  /**
+   * Wheel suspension (visual). The wheels ride in the body's frame and stretch down to stay on the ground.
+   * A wheel may rise into the body only this far, m: measured on art/cab.blend, the wheel top sits ~0.03 m
+   * under the body shoulder. When roll + pitch would push a wheel higher, the body lifts instead, so the cab
+   * leans on its outer wheels and never clips.
+   */
+  wheelCompressMax: 0.03,
+  /** How far a wheel may hang below its rest point, m. Roll and pitch together are scaled down to fit it. */
+  wheelDroopMax: 0.3,
   /** Front-wheel steer angle per rad/s of yaw rate (visual only). */
   wheelSteerPerYawRate: 0.22,
   wheelSteerMax: 0.5,
