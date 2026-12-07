@@ -35,8 +35,10 @@ export const rideViewTuning = {
   chevronCarClear: 2.6,
   /** Light column over the drop-off zone, m. */
   beaconHeight: 16,
-  /** Checkpoint disc radius, m: about the road's width, since it counts on entering the tile. */
-  checkpointRadius: 4.5,
+  /** Errand stop sign (DESIGN §9 v1.2): a label over its beacon, m. */
+  errandSignWidth: 9,
+  errandSignHeight: 3.4,
+  errandSignElevation: 7,
   /** Pickup ring line width, m. */
   pickupRingWidth: 0.35,
 };

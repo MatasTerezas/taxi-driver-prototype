@@ -121,8 +121,8 @@ export class GameAudio {
     this.noiseBurst(0.12, 'highpass', 4000, 0.05);
   }
 
-  /** A route checkpoint passed: a bright two-note ding. */
-  checkpoint(): void {
+  /** An errand stop made (DESIGN §9 v1.2): a bright two-note ding. */
+  errand(): void {
     this.blip(988, 0, 0.1, 0.12);
     this.blip(1480, 0.06, 0.16, 0.12);
   }

@@ -1,5 +1,6 @@
 import {
   AREAS,
+  ERRANDS,
   FREE_ROAM_CARD,
   gateTuning,
   INTRO_COINS,
@@ -10,6 +11,7 @@ import {
   type Hint,
   type ObjectiveData,
   type AreaId,
+  type ErrandId,
   type PlaceId,
   type RideRule,
   type StepData,
@@ -73,6 +75,8 @@ export interface ObjectiveEvents {
   /** New things on sale at the garage (DESIGN §7 tiers): shown after the start toast. */
   unlock: string | null;
 }
+
+const NO_ERRANDS: readonly ErrandId[] = [];
 
 const NEUTRAL_INPUT: InputState = { dirX: 0, dirZ: -1, magnitude: 0, brake: false, exit: false };
 
@@ -337,6 +341,11 @@ export class ObjectiveRunner {
     if (spawnAt && waiting && g.rides.phase === 'search' && g.rides.hailingCount === 0) {
       g.rides.spawnAt(g.rides.nearestSpot(this.placeX(spawnAt), this.placeZ(spawnAt)));
     }
+    // Errand stops say why (DESIGN §9 v1.2): the reason when the passenger boards, a thank-you at the stop.
+    const re = g.rides.events;
+    const errand = g.rides.nextErrandId;
+    if (re.boarded && errand) this.events.toast = ERRANDS[errand].ask;
+    if (re.errandDone) this.events.toast = ERRANDS[re.errandDone].done;
     if (s && this.stepDone(s)) this.advance();
     this.refreshHint();
     this.refreshMarkers();
@@ -407,10 +416,10 @@ export class ObjectiveRunner {
         plan.destKind = 'spot';
         plan.destSpot = g.rides.nearestSpot(this.placeX(ride.dest.place), this.placeZ(ride.dest.place));
         plan.avoidField = null;
-        plan.directOnly = false;
+        plan.errands = NO_ERRANDS;
       } else {
         plan.destKind = 'meters';
-        plan.directOnly = ride.dest.direct ?? false;
+        plan.errands = ride.dest.errands ?? NO_ERRANDS;
         const far = ride.dest.farFromParkMeters ?? 0;
         plan.avoidField = far > 0 ? this.parkField : null;
         plan.avoidMinSteps = Math.ceil(far / g.grid.tileSize);
@@ -428,7 +437,7 @@ export class ObjectiveRunner {
     } else {
       plan.destKind = 'range';
       plan.avoidField = null;
-      plan.directOnly = false;
+      plan.errands = NO_ERRANDS;
       plan.pickupRoadMin = plan.pickupRoadMax = 0;
     }
     if (d.id === 'intro') {
@@ -696,6 +705,9 @@ export class ObjectiveRunner {
         this.events.toast = '\u{1F514} Last call!';
         break;
       case 'shortRoute':
+        if (r.nextErrand) this.events.toast = '📞 Sorted by phone. Straight there!';
+        r.plan.dropScale = ridesTuning.assistDropScale;
+        break;
       case 'protectCargo':
         r.plan.dropScale = ridesTuning.assistDropScale;
         break;
@@ -713,7 +725,7 @@ export class ObjectiveRunner {
     const r = this.game.rides;
     switch (d.assist) {
       case 'shortRoute':
-        r.dropCheckpoints();
+        r.dropErrands();
         break;
       case 'protectCargo':
         r.tip.protect = true;
@@ -802,6 +814,8 @@ export class ObjectiveRunner {
     const g = this.game;
     if (g.mode !== 'drive') return h.foot ?? null;
     const phase = g.rides.phase;
+    const errand = g.rides.nextErrandId;
+    if (phase === 'riding' && errand) return ERRANDS[errand].hint;
     if (phase === 'riding' && h.riding) return h.riding;
     if (phase === 'boarding' && h.boarding) return h.boarding;
     if (h.near && this.nearTarget()) return h.near;

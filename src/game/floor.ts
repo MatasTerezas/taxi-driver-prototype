@@ -42,8 +42,8 @@ export function boardSec(f: FloorTuning): number {
 /**
  * Fastest run of a ride sized in seconds (DESIGN §9 v1.0): the search leg (its road minimum, a moving
  * start), boarding, a launch, the ride (planned so the driven route is ≥ `fastestSec` × top speed, so it
- * takes `fastestSec` flat out at any level) and the stop at the drop-off. `stops` > 1 adds a stop and a
- * launch per extra drop-off (carpool).
+ * takes `fastestSec` flat out at any level) and the stop at the drop-off. Each extra stop (a carpool's
+ * second drop-off, an errand) adds a stop and a launch.
  */
 export function rideFloorSec(ride: RideRule, f: FloorTuning): number {
   const tileSec = f.tile / f.base.maxSpeed;
@@ -51,7 +51,8 @@ export function rideFloorSec(ride: RideRule, f: FloorTuning): number {
     ? Math.max(0, ride.pickupSec[0] - tileSec)
     : Math.max(0, ride.spawnMin - f.tile) / f.best.maxSpeed;
   const drive = ride.dest.kind === 'duration' ? ride.dest.fastestSec : 0;
-  const stops = ride.dest.kind === 'duration' ? (ride.dest.stops ?? 1) : 1;
+  // Errand stops are stops like a carpool's first drop-off: a stop and a launch each (DESIGN §9 v1.2).
+  const stops = ride.dest.kind === 'duration' ? (ride.dest.stops ?? 1) + (ride.dest.errands?.length ?? 0) : 1;
   const stop = f.rides.stopConfirmTime;
   const core = pickup + boardSec(f) + f.best.accelTau + drive + stops * stop + (stops - 1) * f.best.accelTau;
   // A ride grown to fill the objective (O7) ends no sooner than `fillToSec` after the objective started.

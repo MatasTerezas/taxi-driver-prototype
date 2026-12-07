@@ -63,10 +63,15 @@ export const ridesTuning = {
    * Up to this fraction longer, so drop-offs vary.
    */
   routeSlack: 0.25,
-  /** At most this many pass-through checkpoints when no single drop-off is far enough (fast cab, small town). */
-  maxVia: 4,
-  /** Checkpoints sit at least this many road tiles from each other and from the pickup (no doubling back). */
-  viaMinLegTiles: 5,
+  /** Most errand stops one ride can have (objective data, DESIGN §9 v1.2). */
+  maxErrands: 2,
+  /**
+   * Errand stops and the drop-off sit at least this many road tiles from each other and from the pickup, so a
+   * ride never revisits a corner; the drop-off prefers not to lead back toward the pickup.
+   */
+  errandMinLegTiles: 5,
+  /** Random tries at an errand route before falling back to the longest drive available. */
+  errandTries: 6,
   /**
    * A typical first-timer's average speed as a fraction of top speed, corners, launches and stops included.
    * Only for estimates (DESIGN §9 targets, the bot's "slow run"); calibrated from the phase 5 phone timings.

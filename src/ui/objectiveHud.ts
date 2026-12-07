@@ -85,7 +85,7 @@ export class ObjectiveHud {
   confetti(): void {
     const layer = this.confettiLayer;
     if (layer.childElementCount === 0) {
-      const colors = [palette.cabBody, palette.dropZone, palette.route, palette.checkpoint, ...palette.passengers];
+      const colors = [palette.cabBody, palette.dropZone, palette.route, palette.errand, ...palette.passengers];
       for (let i = 0; i < this.t.confettiPieces; i++) {
         const piece = document.createElement('i');
         const c = colors[i % colors.length] ?? palette.cabBody;

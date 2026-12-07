@@ -100,6 +100,56 @@ export interface StepHints {
   drive?: Hint;
 }
 
+/**
+ * Errand stops (DESIGN §9 v1.2, phase 7): where a ride needs more length than one drop-off gives, the
+ * passenger asks for a real, labelled stop on the way, with a reason, instead of an anonymous flag to drive
+ * through. The cab stops in the zone as at a drop-off; the final destination shows once the errands are done.
+ */
+export interface ErrandData {
+  /** Beacon sign and edge arrow. */
+  icon: string;
+  name: string;
+  /** Toast when the passenger boards (the reason). */
+  ask: string;
+  /** Riding hint until the stop is made. */
+  hint: Hint;
+  /** Toast at the stop. */
+  done: string;
+}
+
+export const ERRANDS = {
+  jeweller: {
+    icon: '\u{1F48D}',
+    name: 'Jeweller',
+    ask: '\u{1F48D} The rings! Quick stop at the jeweller',
+    hint: { icon: '\u{1F48D}', text: 'Stop at the jeweller' },
+    done: '\u{1F48D} Got the rings! Now the church',
+  },
+  florist: {
+    icon: '\u{1F490}',
+    name: 'Florist',
+    ask: '\u{1F490} Flowers first: stop at the florist',
+    hint: { icon: '\u{1F490}', text: 'Stop at the florist' },
+    done: '\u{1F490} Lovely flowers!',
+  },
+  giftShop: {
+    icon: '\u{1F381}',
+    name: 'Gift shop',
+    ask: '\u{1F381} And a gift, please!',
+    hint: { icon: '\u{1F381}', text: 'Stop at the gift shop' },
+    done: '\u{1F381} Gift wrapped! To the harbour',
+  },
+  photoStop: {
+    icon: '\u{1F4F8}',
+    name: 'Photo spot',
+    ask: '\u{1F4F8} New paint! A photo stop first',
+    hint: { icon: '\u{1F4F8}', text: 'Stop at the photo spot' },
+    done: '\u{1F4F8} Click! Now by the sea',
+  },
+} as const satisfies Record<string, ErrandData>;
+
+export type ErrandId = keyof typeof ERRANDS;
+
 /** How the ride picks its destination (DESIGN §9 "ride sizing"). */
 export type DestRule =
   /** A fixed place (intro). */
@@ -107,13 +157,15 @@ export type DestRule =
   /**
    * A route sized in seconds at the cab's *current* top speed (v1.0): the driven route is at least
    * `fastestSec` × top speed (up to `routeSlack` longer), so even a flat-out run at any upgrade level takes
-   * `fastestSec` and the objective keeps its length. Checkpoints fill in when no single drop-off is that far,
-   * unless `direct`. `farFromParkMeters` keeps the drop-off this far by road from the park (O2's floor).
+   * `fastestSec` and the objective keeps its length (the level tiers keep that inside the town). Without
+   * `errands` the ride is direct and only pickups with a long-enough direct route spawn; with them the route
+   * is split into legs through those labelled stops. `farFromParkMeters` keeps the drop-off this far by road
+   * from the park (O1).
    */
   | {
       kind: 'duration';
       fastestSec: number;
-      direct?: boolean;
+      errands?: readonly ErrandId[];
       farFromParkMeters?: number;
       /** Drop-offs in one ride (carpool: 2, any order); `fastestSec` covers the shorter order. Default 1. */
       stops?: number;
@@ -175,7 +227,7 @@ export type AssistId =
   | 'ownerWalks'
   | 'highlightShop'
   | 'introHelp'
-  /** O4, O10: the route drops its remaining checkpoints (the straight way to the drop-off); O10 also grows the zone. */
+  /** O4, O10: the remaining errands are skipped ("done by phone"), the route runs to the drop-off; the zone grows. */
   | 'shortRoute'
   /** O5: the handbrake hint comes back. */
   | 'brakeHint'
@@ -303,8 +355,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       pickupSec: [9, 16],
       spawnMin: 0,
       spawnMax: 0,
-      // No checkpoints in the first open ride; it ends in the harbour quarter, across town from the park.
-      dest: { kind: 'duration', fastestSec: 20, direct: true, farFromParkMeters: 330 },
+      // A direct ride (no errands) to the harbour quarter, across town from the park.
+      dest: { kind: 'duration', fastestSec: 20, farFromParkMeters: 330 },
     },
     // The garage opens at O3 (phase 7): O1 is driven at Lv0.
     garage: 'closed',
@@ -386,8 +438,10 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     assistAt: null,
     end: 'dropHere',
     floor: true,
-    hailing: 2,
-    ride: { passenger: 'hurry', tipRule: 'hurry', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 30 } },
+    // Named passengers wait alone (phase 7): only O1 and free roam offer a choice.
+    hailing: 1,
+    // The groom forgot the rings: a labelled stop at the jeweller, then the church.
+    ride: { passenger: 'hurry', tipRule: 'hurry', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 30, errands: ['jeweller'] } },
     garage: 'upgrades',
     maxLevels: LV1,
     startToast: '\u{1F48D} Late for a wedding!',
@@ -414,7 +468,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     assistAt: null,
     end: 'dropHere',
     floor: true,
-    hailing: 2,
+    hailing: 1,
     ride: { passenger: 'thrill', tipRule: 'thrill', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 29 } },
     garage: 'upgrades',
     maxLevels: LV2,
@@ -443,7 +497,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     assistAt: null,
     end: 'dropHere',
     floor: true,
-    hailing: 2,
+    hailing: 1,
     ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26 } },
     garage: 'upgrades',
     maxLevels: LV2,
@@ -479,8 +533,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnAt: 'photographer',
       spawnMin: 0,
       spawnMax: 0,
-      // A short drive to a photo spot on the seafront, grown so the whole objective takes ≥ 30 s flat out.
-      dest: { kind: 'duration', fastestSec: 12, endNear: 'seafront', fillToSec: 31 },
+      // A photo stop for the new paint, then the seafront; grown so the whole objective takes a competent
+      // player ≥ 30 s wherever the shop stop was (phase 7: a labelled stop instead of checkpoints).
+      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop'], endNear: 'seafront', fillToSec: 23 },
     },
     garage: 'all',
     maxLevels: LV3,
@@ -517,7 +572,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     end: 'buzzer',
     // Fixed length: the buzzer ends it at 90 s (DESIGN §9), so it needs no floor.
     floor: false,
-    hailing: 3,
+    hailing: 1,
     ride: { passenger: 'regular', tipRule: 'regular', pickupSec: [1.5, 4], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 7 } },
     garage: 'all',
     maxLevels: LV3,
@@ -548,8 +603,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     assistAt: null,
     end: 'dropHere',
     floor: true,
-    hailing: 2,
-    ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [8, 14], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26, stops: 2 } },
+    // One pair of friends waiting together at one spot (phase 7).
+    hailing: 1,
+    ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [8, 14], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 24, stops: 2 } },
     garage: 'all',
     maxLevels: LV3,
     startToast: '\u{1F46F} Two friends, two stops',
@@ -584,7 +640,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       pickupSec: [6, 12],
       spawnMin: 0,
       spawnMax: 0,
-      dest: { kind: 'duration', fastestSec: 38, endNear: 'seafront' },
+      // Two labelled stops for the VIP (florist, gift shop), then the harbour.
+      dest: { kind: 'duration', fastestSec: 34, errands: ['florist', 'giftShop'], endNear: 'seafront' },
     },
     garage: 'all',
     maxLevels: LV3,

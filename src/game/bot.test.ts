@@ -101,10 +101,10 @@ class Bot {
       if (p && sp) this.go(sp.roadIndex, p.x, p.z, ridesTuning.pickupRadius * 0.6);
       return;
     }
-    // Riding: through the next checkpoint, else to the (nearer, for a carpool) drop-off zone.
-    const via = r.nextVia;
-    if (via >= 0) {
-      this.go(via, g.grid.centerX(g.graph.colOf(via)), g.grid.centerZ(g.graph.rowOf(via)), -1);
+    // Riding: stop at the next errand, else at the (nearer, for a carpool) drop-off zone.
+    const errand = r.nextErrand;
+    if (errand) {
+      this.go(errand.roadIndex, errand.zoneX, errand.zoneZ, r.dropRadius * 0.5);
       return;
     }
     let d = r.destSpot;
@@ -174,6 +174,9 @@ class Bot {
 
   private shop(): void {
     const g = this.g;
+    // O7 asks for a colour: that first (a player follows the hint).
+    const step = g.objectives.stepData;
+    if (step?.kind === 'buy' && step.item === 'paint') for (const p of PAINTS) if (g.choosePaint(p.id) === 'bought') return g.shop.dismiss();
     for (const id of UPGRADE_IDS) if (g.buyUpgrade(id) === 'bought') return g.shop.dismiss();
     for (const p of PAINTS) if (g.choosePaint(p.id) === 'bought') return g.shop.dismiss();
     g.shop.dismiss();

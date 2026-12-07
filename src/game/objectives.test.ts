@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { carTuning } from '../config/car';
 import { footTuning } from '../config/foot';
-import { INTRO_COINS, introCoinTuning, OBJECTIVES, objectiveTiming, type ObjectiveData, type PlaceId } from '../config/objectives';
+import { INTRO_COINS, introCoinTuning, OBJECTIVES, objectiveTiming, type ErrandId, type ObjectiveData, type PlaceId } from '../config/objectives';
 import { ridesTuning } from '../config/rides';
 import { shopTuning, UPGRADE_IDS, UPGRADE_MAX_LEVEL, type UpgradeId } from '../config/shop';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from '../config/town';
@@ -67,7 +67,7 @@ function engineLevels(o: ObjectiveData): number[] {
 
 /** Lower bound on the distance a planned ride makes the cab drive: road route minus one tile per leg. */
 function drivenMin(g: Game): number {
-  return g.rides.routeMeters - (g.rides.viaCount + 1) * TILE_SIZE;
+  return g.rides.routeMeters - (g.rides.errandCount + 1) * TILE_SIZE;
 }
 
 /** Configures the ride plan for an objective at an engine level, as the runner does. */
@@ -134,27 +134,45 @@ describe('objective data (R4, DESIGN §8–9)', () => {
     expect(meters).toBeLessThanOrEqual(140);
   });
 
-  it('length-sized routes are always delivered, Lv0 to Lv5: checkpoints fill in when the town is too small', () => {
+  it('errand routes (phase 7) from every pickup, Lv0 to the tier cap: long enough, not too long, every stop apart, leading on', () => {
     const g = makeGame();
     const plan = g.rides.plan;
-    for (const lv of [0, 5]) {
-      const v = tuningAt({ engine: lv, turbo: 0, tires: 0 }).maxSpeed;
-      for (const sec of [20, 30, 40]) {
-        plan.destKind = 'meters';
-        plan.directOnly = false;
-        plan.destMeters = sec * v;
-        let vias = 0;
+    const minLeg = ridesTuning.errandMinLegTiles;
+    for (const o of OBJECTIVES) {
+      const dest = o.ride?.dest;
+      if (dest?.kind !== 'duration' || !dest.errands) continue;
+      const errands: readonly ErrandId[] = dest.errands;
+      for (const lv of engineLevels(o)) {
+        planFor(g, o, lv);
+        expect(plan.errands).toEqual(errands);
+        let back = 0;
+        let n = 0;
+        const only = o.ride?.spawnAt ? g.rides.nearestSpot(g.objectives.placeX(o.ride.spawnAt), g.objectives.placeZ(o.ride.spawnAt)) : -1;
         for (let i = 0; i < g.rides.spots.length; i++) {
+          if (only >= 0 && i !== only) continue;
+          n++;
+          const from = g.rides.spots[i]?.roadIndex ?? -1;
           g.rides.planFrom(i);
-          expect(drivenMin(g), `Lv${lv} ${sec} s from spot ${i}`).toBeGreaterThanOrEqual(plan.destMeters);
-          // Not absurdly long either: within the slack (+ one tile per leg of rounding).
-          expect(g.rides.routeMeters).toBeLessThanOrEqual((plan.destMeters + (g.rides.viaCount + 2) * TILE_SIZE) * (1 + ridesTuning.routeSlack));
-          vias += g.rides.viaCount;
+          const label = `${o.id} Lv${lv} from spot ${i}`;
+          expect(g.rides.errandCount, label).toBe(errands.length);
+          expect(drivenMin(g), label).toBeGreaterThanOrEqual(plan.destMeters);
+          // Not absurdly long either: within the slack (+ one tile per leg, + one of rounding up).
+          expect(g.rides.routeMeters, label).toBeLessThanOrEqual((plan.destMeters + (errands.length + 2) * TILE_SIZE) * (1 + ridesTuning.routeSlack) + TILE_SIZE);
+          const stops = [...g.rides.errandSpots.slice(0, g.rides.errandCount)].map((e) => g.rides.spots[e]?.roadIndex ?? -1);
+          const end = g.rides.destSpot?.roadIndex ?? -1;
+          for (const [k, s] of [...stops, end].entries()) {
+            expect(g.graph.dist(from, s), label).toBeGreaterThanOrEqual(minLeg);
+            for (const t of stops.slice(0, k)) expect(g.graph.dist(t, s), label).toBeGreaterThanOrEqual(minLeg);
+          }
+          // The drop-off leads on, not back toward the pickup (soft rule: rare exceptions allowed).
+          const last = stops[stops.length - 1] ?? from;
+          if (g.graph.dist(from, end) < g.graph.dist(from, last)) back++;
         }
-        if (lv === 0 && sec === 20) expect(vias).toBeLessThan(g.rides.spots.length);
+        expect(back / n, `${o.id} Lv${lv}: rides leading back`).toBeLessThan(0.1);
       }
     }
-  });
+    // Every pickup × every level × a few random tries: slow on purpose.
+  }, 60_000);
 });
 
 describe('level tiers (DESIGN §7 phase 7: the garage opens at O3, levels unlock as objectives are done)', () => {
@@ -244,7 +262,7 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
     for (const engine of engineLevels(o1)) {
       const meters = planFor(g, o1, engine);
       const plan = g.rides.plan;
-      expect(plan.directOnly).toBe(true);
+      expect(plan.errands).toHaveLength(0);
       // Every pickup the search can offer from any cab position: by road at least the minimum away, with a
       // direct ride long enough. The spawn first looks up to the maximum and only then relaxes the maximum
       // (never the minimum or the ride), so it always finds its three choices among these.
@@ -262,7 +280,7 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
           const m = g.graph.dist(cab, sp.roadIndex) * TILE_SIZE;
           if (m < plan.pickupRoadMin) continue;
           g.rides.planFrom(i);
-          if (g.rides.viaCount > 0 || drivenMin(g) < meters) continue;
+          if (drivenMin(g) < meters) continue;
           offered.add(i);
           if (m <= plan.pickupRoadMax) inRange++;
           else beyond++;
@@ -275,7 +293,7 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
       // ...and each of them, planned for real, is a direct ride at least `fastestSec` flat out.
       for (const i of offered) {
         g.rides.planFrom(i);
-        expect(g.rides.viaCount).toBe(0);
+        expect(g.rides.errandCount).toBe(0);
         expect(drivenMin(g)).toBeGreaterThanOrEqual(meters);
       }
     }
@@ -501,7 +519,7 @@ describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data s
   });
 
   // O1's direct rides are checked per offered pickup above (its spawn filters them); O8's are fixed-clock.
-  const sized = OBJECTIVES.filter((o) => o.ride?.dest.kind === 'duration' && !o.ride.dest.direct && o.end !== 'buzzer');
+  const sized = OBJECTIVES.filter((o) => o.ride?.dest.kind === 'duration' && (o.ride.dest.errands || o.ride.dest.stops || o.ride.spawnAt) && o.end !== 'buzzer');
 
   it('every sized ride is long enough from every pickup, at Lv0 and at its max engine (carpool: the shorter order)', () => {
     const g = makeGame();
@@ -512,9 +530,12 @@ describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data s
       for (const engine of [0, o.maxLevels.engine]) {
         const meters = planFor(g, o, engine);
         let short = 0;
+        // A scripted passenger (O7's photographer) only ever boards at their own spot.
+        const only = o.ride?.spawnAt ? g.rides.nearestSpot(r.placeX(o.ride.spawnAt), r.placeZ(o.ride.spawnAt)) : -1;
         for (let i = 0; i < g.rides.spots.length; i++) {
+          if (only >= 0 && i !== only) continue;
           g.rides.planFrom(i);
-          const legs = g.rides.viaCount + (dest.stops ?? 1);
+          const legs = g.rides.errandCount + (dest.stops ?? 1);
           const driven = g.rides.routeMeters - legs * TILE_SIZE;
           if (driven < meters) short++;
           if (dest.endNear) {

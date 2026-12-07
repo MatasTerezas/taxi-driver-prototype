@@ -7,7 +7,7 @@ import { footTuning } from './config/foot';
 import { juiceTuning } from './config/juice';
 import { ridesTuning } from './config/rides';
 import { shopTuning, type UpgradeId } from './config/shop';
-import { FREE_ROAM_CARD } from './config/objectives';
+import { ERRANDS, FREE_ROAM_CARD } from './config/objectives';
 import { trafficTuning } from './config/traffic';
 import { cakeTuning, garageSignTuning, hudTuning, objectiveViewTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
@@ -179,11 +179,12 @@ function updateArrows(): void {
   const h = stage.height;
   arrows.begin();
   if (r.phase === 'riding') {
-    // A checkpoint first (the drop-off shows once they're passed); a carpool points at both stops.
-    const via = r.nextVia;
+    // An errand stop first (the drop-off shows once they're done); a carpool points at both stops.
+    const errand = r.nextErrand;
+    const id = r.nextErrandId;
     const d = r.destSpot;
     const d2 = r.dest2Spot;
-    if (via >= 0) arrows.point(grid.centerX(game.graph.colOf(via)), grid.centerZ(game.graph.rowOf(via)), 'checkpoint', w, h);
+    if (errand && id) arrows.point(errand.zoneX, errand.zoneZ, 'errand', w, h, ERRANDS[id].icon);
     else {
       if (d) arrows.point(d.zoneX, d.zoneZ, 'destination', w, h);
       if (d2) arrows.point(d2.zoneX, d2.zoneZ, 'destination', w, h);
@@ -364,7 +365,7 @@ const loop = new FixedLoop({
       audio.door();
       cakeSlices = 0;
     }
-    if (re.viaPassed) audio.checkpoint();
+    if (re.errandDone) audio.errand();
     if (re.early) objHud.toast('⏱ Early bonus!');
     if (re.firstStop) objHud.toast('👋 One friend out!');
     // O6 cake: a lost slice hops the box, squishes and pops over the cab (DESIGN §9 cargo).

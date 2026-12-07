@@ -90,8 +90,8 @@ export const palette = {
   pickupRingActive: 0xffe066,
   route: 0x39d7ff,
   dropZone: 0x5be37d,
-  /** Route checkpoints (drive through): warm, unlike the green drop-off. */
-  checkpoint: 0xffb347,
+  /** Errand stops (DESIGN §9 v1.2): warm, unlike the green drop-off. */
+  errand: 0xffb347,
   /** Objectives (R4): intro coin trail, the O2 scarf owner, the O3 test-drive gate. */
   coin: 0xf6c032,
   ownerCoat: 0x8a6ad6,

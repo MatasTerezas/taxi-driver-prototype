@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { ERRANDS, type ErrandId } from '../config/objectives';
 import { palette } from '../config/render';
 import type { RidesTuning } from '../config/rides';
 import type { RideViewTuning } from '../config/ui';
 import type { RideSystem } from '../game/rides';
 import type { RoadGraph } from '../world/roadGraph';
+import { signTexture } from './signTexture';
 
 const zoneVertex = /* glsl */ `
 varying vec2 vUv;
@@ -88,8 +90,8 @@ class Beacon {
 
 /**
  * R2 route guidance (DESIGN §4): chevrons along the road path to the next target, scrolling toward it, plus
- * glowing beacons: the drop-off (two for a carpool, DESIGN §9 O9) and the next checkpoint (a ring to drive
- * through, its own colour; the drop-off shows once the checkpoints are passed). Chevrons are anchored to the
+ * glowing beacons: the drop-off (two for a carpool, DESIGN §9 O9) and the next errand stop (its own colour,
+ * with a sign such as "💍 Jeweller"; the drop-off shows once the errands are done). Chevrons are anchored to the
  * target end, so they stay put on the road as the cab moves; a carpool hides them while the order is the
  * player's choice.
  */
@@ -98,7 +100,12 @@ export class RouteView {
   private readonly chevrons: THREE.InstancedMesh;
   private readonly dest: Beacon;
   private readonly dest2: Beacon;
-  private readonly via: Beacon;
+  private readonly errand: Beacon;
+  private readonly errandSign: THREE.Sprite;
+  private readonly errandMat: THREE.SpriteMaterial;
+  /** One sign texture per errand, built the first time it is shown. */
+  private readonly errandTex = new Map<ErrandId, THREE.CanvasTexture>();
+  private errandShown: ErrandId | null = null;
   private time = 0;
   private readonly pts: Float32Array;
   private readonly endClear: number;
@@ -140,8 +147,14 @@ export class RouteView {
 
     this.dest = new Beacon(rides.dropRadius, t.beaconHeight, palette.dropZone);
     this.dest2 = new Beacon(rides.dropRadius, t.beaconHeight, palette.dropZone);
-    this.via = new Beacon(t.checkpointRadius, t.beaconHeight, palette.checkpoint);
-    this.root.add(this.chevrons, this.dest.root, this.dest2.root, this.via.root);
+    this.errand = new Beacon(rides.dropRadius, t.beaconHeight, palette.errand);
+    this.errandMat = new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false });
+    this.errandSign = new THREE.Sprite(this.errandMat);
+    this.errandSign.scale.set(t.errandSignWidth, t.errandSignHeight, 1);
+    this.errandSign.position.y = t.errandSignElevation;
+    this.errandSign.renderOrder = 6;
+    this.errand.root.add(this.errandSign);
+    this.root.add(this.chevrons, this.dest.root, this.dest2.root, this.errand.root);
     this.root.visible = false;
   }
 
@@ -152,20 +165,29 @@ export class RouteView {
     if (!visible || !dest) return;
     this.time += frameDt;
     const g = this.graph.grid;
-    const via = r.nextVia;
-    const viaX = via >= 0 ? g.centerX(this.graph.colOf(via)) : 0;
-    const viaZ = via >= 0 ? g.centerZ(this.graph.rowOf(via)) : 0;
+    const errand = r.nextErrand;
+    const id = r.nextErrandId;
     const s = r.plan.dropScale;
-    this.via.set(via >= 0, viaX, viaZ, 1, this.time);
-    this.dest.set(via < 0, dest.zoneX, dest.zoneZ, s, this.time);
+    this.errand.set(errand !== undefined, errand?.zoneX ?? 0, errand?.zoneZ ?? 0, 1, this.time);
+    if (id !== this.errandShown && id) {
+      let tex = this.errandTex.get(id);
+      if (!tex) {
+        tex = signTexture(`${ERRANDS[id].icon} ${ERRANDS[id].name}`, palette.errand);
+        this.errandTex.set(id, tex);
+      }
+      this.errandMat.map = tex;
+      this.errandMat.needsUpdate = true;
+    }
+    this.errandShown = id;
+    this.dest.set(!errand, dest.zoneX, dest.zoneZ, s, this.time);
     const d2 = r.dest2Spot;
-    this.dest2.set(via < 0 && d2 !== undefined, d2?.zoneX ?? 0, d2?.zoneZ ?? 0, s, this.time);
+    this.dest2.set(!errand && d2 !== undefined, d2?.zoneX ?? 0, d2?.zoneZ ?? 0, s, this.time);
     if (!r.guide) {
       this.chevrons.count = 0;
       return;
     }
 
-    // Polyline: cab → centres of the route tiles after the cab's own → the target (checkpoint or zone).
+    // Polyline: cab → centres of the route tiles after the cab's own → the target (errand or drop-off zone).
     const pts = this.pts;
     let n = 0;
     pts[n++] = cabX;
@@ -175,8 +197,8 @@ export class RouteView {
       pts[n++] = g.centerX(this.graph.colOf(tile));
       pts[n++] = g.centerZ(this.graph.rowOf(tile));
     }
-    pts[n++] = via >= 0 ? viaX : dest.zoneX;
-    pts[n++] = via >= 0 ? viaZ : dest.zoneZ;
+    pts[n++] = errand ? errand.zoneX : dest.zoneX;
+    pts[n++] = errand ? errand.zoneZ : dest.zoneZ;
     const count = n / 2;
 
     let total = 0;

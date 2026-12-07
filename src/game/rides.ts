@@ -1,4 +1,4 @@
-import type { PassengerKind } from '../config/objectives';
+import type { ErrandId, PassengerKind } from '../config/objectives';
 import { DEFAULT_TIP_RULE, TIP_RULES, type RidesTuning, type TipRuleId } from '../config/rides';
 import { clamp } from '../core/math';
 import { UNREACHABLE, type CurbSpot, type RoadGraph } from '../world/roadGraph';
@@ -85,14 +85,17 @@ export interface RidePlan {
   spawnMax: number;
   /**
    * 'range' = free-roam ride lengths; 'spot' = a fixed drop-off; 'meters' = a route at least `destMeters`
-   * long to drive (up to `routeSlack` longer), through checkpoints when no single drop-off is that far
-   * (DESIGN §9 ride sizing: the objectives' 30 s floors hold at any upgrade level).
+   * long to drive (up to `routeSlack` longer), split into legs through the plan's `errands` (DESIGN §9 ride
+   * sizing: the objectives keep their length at their level tier).
    */
   destKind: 'range' | 'spot' | 'meters';
   destSpot: number;
   destMeters: number;
-  /** 'meters' without checkpoints: only pickups with a long-enough direct route spawn (O1 keeps the loop plain). */
-  directOnly: boolean;
+  /**
+   * Labelled errand stops on the way, in order (DESIGN §9 v1.2). A 'meters' ride without errands (and one
+   * stop) is direct: only pickups with a long-enough direct route spawn.
+   */
+  errands: readonly ErrandId[];
   /** Hailing passengers spawn this far from the cab by road, m; 0 = the straight-line spawnMin/spawnMax. */
   pickupRoadMin: number;
   pickupRoadMax: number;
@@ -115,8 +118,8 @@ export interface RidePlan {
 /** One-shot events since the last `consumeEvents()`, for audio, HUD and particles. */
 export interface RideEvents {
   boardStart: boolean;
-  /** A route checkpoint was passed this frame. */
-  viaPassed: boolean;
+  /** The errand stop just made (the cab stopped in its zone), else null. */
+  errandDone: ErrandId | null;
   boarded: boolean;
   boardCancelled: boolean;
   /** Payout this frame, $ (0 = none). */
@@ -130,11 +133,14 @@ export interface RideEvents {
   firstStop: boolean;
 }
 
+/** No errands (free roam, direct rides). */
+const NO_ERRANDS: readonly ErrandId[] = [];
+
 export class RideSystem {
   readonly passengers: Passenger[] = [];
   readonly events: RideEvents = {
     boardStart: false,
-    viaPassed: false,
+    errandDone: null,
     boarded: false,
     boardCancelled: false,
     paidFare: 0,
@@ -153,20 +159,20 @@ export class RideSystem {
   dest2 = -1;
   /** Route chevrons shown. False while a carpool's order is the player's choice (DESIGN §9 O9). */
   guide = true;
-  /** Carpool: the nearer-stop assist chose the order (the route stays on after the checkpoints). */
-  private orderPicked = false;
   /** Fare already paid this ride (carpool's first stop), $. */
   farePaid = 0;
   /** The last delivered ride arrived within par time (O8 streak). */
   lastOnTime = false;
   /** Effective top speed, m/s, set by the game each step (par time of the in-a-hurry and VIP rules). */
   topSpeed = 0;
-  /** Length of the whole ride (checkpoints included) by road, m: fare and par time follow it. */
+  /** Length of the whole ride (errand legs included) by road, m: fare and par time follow it. */
   routeMeters = 0;
-  /** Checkpoints (road tile indices) the ride passes before its drop-off, in order; `viaIndex` = next one. */
-  readonly via: Int32Array;
-  viaCount = 0;
-  viaIndex = 0;
+  /** Errand stops (curb spot indices) before the drop-off, in order; `errandIndex` = the next one. */
+  readonly errandSpots: Int32Array;
+  errandCount = 0;
+  errandIndex = 0;
+  /** The errands of the ride in progress (the plan's, when it boarded). */
+  private errandIds: readonly ErrandId[] = NO_ERRANDS;
   readonly tip: TipState = newTipState();
   /** Tip rule for the next ride; objectives swap it (DESIGN §9). */
   tipRule: TipRuleId = DEFAULT_TIP_RULE;
@@ -196,7 +202,7 @@ export class RideSystem {
     readonly wallet: Wallet = { money: 0, ridesDone: 0, earned: 0, tips: 0 },
   ) {
     for (let i = 0; i < t.passengerPool; i++) this.passengers.push(new Passenger());
-    this.via = new Int32Array(t.maxVia);
+    this.errandSpots = new Int32Array(t.maxErrands);
     this.plan = {
       hailCap: 0,
       spawnMin: 0,
@@ -204,7 +210,7 @@ export class RideSystem {
       destKind: 'range',
       destSpot: -1,
       destMeters: 0,
-      directOnly: false,
+      errands: NO_ERRANDS,
       pickupRoadMin: 0,
       pickupRoadMax: 0,
       avoidField: null,
@@ -241,9 +247,14 @@ export class RideSystem {
     return this.dest2 >= 0 ? this.spots[this.dest2] : undefined;
   }
 
-  /** The checkpoint the ride heads for now, as a road tile index, or -1 (none left: the drop-off is next). */
-  get nextVia(): number {
-    return this.phase === 'riding' && this.viaIndex < this.viaCount ? (this.via[this.viaIndex] ?? -1) : -1;
+  /** The errand stop the ride heads for now (curb spot), or undefined (none left: the drop-off is next and shows). */
+  get nextErrand(): CurbSpot | undefined {
+    return this.phase === 'riding' && this.errandIndex < this.errandCount ? this.spots[this.errandSpots[this.errandIndex] ?? -1] : undefined;
+  }
+
+  /** Which errand that is (label, icon), or null. */
+  get nextErrandId(): ErrandId | null {
+    return this.nextErrand ? (this.errandIds[this.errandIndex] ?? null) : null;
   }
 
   /** Free-roam defaults (DESIGN §7, §10). */
@@ -256,7 +267,7 @@ export class RideSystem {
     p.destKind = 'range';
     p.destSpot = -1;
     p.destMeters = 0;
-    p.directOnly = false;
+    p.errands = NO_ERRANDS;
     p.pickupRoadMin = 0;
     p.pickupRoadMax = 0;
     p.avoidField = null;
@@ -277,7 +288,8 @@ export class RideSystem {
 
   consumeEvents(): void {
     const e = this.events;
-    e.boardStart = e.boarded = e.boardCancelled = e.viaPassed = e.early = e.firstStop = false;
+    e.boardStart = e.boarded = e.boardCancelled = e.early = e.firstStop = false;
+    e.errandDone = null;
     e.paidFare = e.paidTip = 0;
   }
 
@@ -331,25 +343,15 @@ export class RideSystem {
       s.elapsed += dt;
       s.driverAboard = driving;
       tipStrategy(this.activeRule).update(s, dt, driving ? sig : STILL);
-      if (this.viaIndex < this.viaCount) {
-        // Checkpoints are driven through, not stopped at: entering the tile counts.
-        if (this.cabTile === this.via[this.viaIndex]) {
-          this.viaIndex++;
-          this.events.viaPassed = true;
+      const errand = this.nextErrand;
+      if (errand) {
+        // An errand is a real stop, like a drop-off: stopping in its zone counts (DESIGN §9 v1.2).
+        if (stopped && this.inZone(cab, errand)) {
+          this.events.errandDone = this.errandIds[this.errandIndex] ?? null;
+          this.errandIndex++;
           this.aimRoute();
-          // Carpool: past the last checkpoint the order is the player's choice (no route line).
-          if (this.viaIndex >= this.viaCount && this.dest2 >= 0) {
-            if (this.orderPicked) {
-              this.orderPicked = false;
-              this.guideNearerStop();
-            } else {
-              this.guide = false;
-              this.routeCount = 0;
-              this.routeVersion++;
-            }
-          }
         }
-        if (this.guide) this.refreshRoute();
+        this.refreshRoute();
         return;
       }
       const d = this.destSpot;
@@ -372,21 +374,19 @@ export class RideSystem {
   }
 
   /**
-   * Assist (O4, O10 "shortest path"): the checkpoints still ahead are dropped, so the route runs straight to
-   * the drop-off. Pay stays as planned (it never pays less, DESIGN §9).
+   * Assist (O4, O10): the errands still ahead are done "by phone", so the route runs straight to the
+   * drop-off. Pay stays as planned (it never pays less, DESIGN §9).
    */
-  dropCheckpoints(): void {
-    if (this.phase !== 'riding' || this.viaIndex >= this.viaCount) return;
-    this.viaCount = this.viaIndex;
+  dropErrands(): void {
+    if (this.phase !== 'riding' || this.errandIndex >= this.errandCount) return;
+    this.errandCount = this.errandIndex;
     this.aimRoute();
     this.refreshRoute();
   }
 
   /** Assist (O9): the route line picks the carpool stop nearer the cab by road. */
   guideNearerStop(): void {
-    if (this.phase !== 'riding' || this.orderPicked || this.dest2 < 0) return;
-    this.orderPicked = true;
-    if (this.viaIndex < this.viaCount) return;
+    if (this.phase !== 'riding' || this.guide || this.dest2 < 0) return;
     const a = this.destSpot;
     const b = this.dest2Spot;
     if (a && b && this.graph.dist(this.cabTile, b.roadIndex) < this.graph.dist(this.cabTile, a.roadIndex)) {
@@ -412,8 +412,8 @@ export class RideSystem {
     const g = this.graph;
     let left = 0;
     let at = this.cabTile;
-    for (let k = this.viaIndex; k < this.viaCount; k++) {
-      const v = this.via[k] ?? at;
+    for (let k = this.errandIndex; k < this.errandCount; k++) {
+      const v = this.spots[this.errandSpots[k] ?? -1]?.roadIndex ?? at;
       left += Math.max(0, g.dist(at, v));
       at = v;
     }
@@ -427,12 +427,13 @@ export class RideSystem {
   }
 
   /**
-   * Plans a ride from a pickup spot exactly as boarding would: sets `dest`, the checkpoints and
+   * Plans a ride from a pickup spot exactly as boarding would: sets `dest`, the errands and
    * `routeMeters`, and returns the drop-off spot. For the floor tests (DESIGN §9); the ride doesn't start.
    */
   planFrom(spot: number): number {
-    this.viaCount = 0;
-    this.viaIndex = 0;
+    this.errandCount = 0;
+    this.errandIndex = 0;
+    this.errandIds = this.plan.errands;
     this.dest2 = -1;
     const s = this.spots[spot];
     this.dest = this.pickDestination(s ? s.roadIndex : this.cabTile, spot);
@@ -502,7 +503,7 @@ export class RideSystem {
     this.phase = 'search';
     this.current = -1;
     this.dest = this.dest2 = -1;
-    this.viaCount = this.viaIndex = 0;
+    this.errandCount = this.errandIndex = 0;
     this.routeCount = 0;
     this.routeVersion++;
     this.spawnTimer = 0;
@@ -636,8 +637,9 @@ export class RideSystem {
     p.timer = 0;
     p.walking = false;
     const from = this.spots[p.spot];
-    this.viaCount = 0;
-    this.viaIndex = 0;
+    this.errandCount = 0;
+    this.errandIndex = 0;
+    this.errandIds = this.plan.errands;
     this.dest2 = -1;
     this.dest = this.pickDestination(from ? from.roadIndex : this.cabTile, p.spot);
     const d = this.destSpot;
@@ -658,10 +660,8 @@ export class RideSystem {
     s.protect = false;
     tipStrategy(this.activeRule).start(s);
     this.farePaid = 0;
-    // Carpool: the order is the player's call, so no route line until they pick (or the assist does);
-    // checkpoints before the stops are guided as usual.
-    this.orderPicked = false;
-    this.guide = this.dest2 < 0 || this.viaCount > 0;
+    // Carpool: the order is the player's call, so no route line until they pick (or the assist does).
+    this.guide = this.dest2 < 0;
     this.routeCount = 0;
     this.routeVersion++;
     this.phase = 'riding';
@@ -670,9 +670,9 @@ export class RideSystem {
     this.events.boarded = true;
   }
 
-  /** Points route guidance at the next checkpoint, or at the drop-off once they're all passed. */
+  /** Points route guidance at the next errand stop, or at the drop-off once they're all done. */
   private aimRoute(): void {
-    const target = this.viaIndex < this.viaCount ? (this.via[this.viaIndex] ?? -1) : (this.destSpot?.roadIndex ?? -1);
+    const target = this.nextErrand?.roadIndex ?? this.destSpot?.roadIndex ?? -1;
     this.graph.distancesFrom(target, this.routeField);
     this.routeFrom = -1;
   }
@@ -746,7 +746,7 @@ export class RideSystem {
     this.current = -1;
     this.dest = this.dest2 = -1;
     this.guide = true;
-    this.viaCount = this.viaIndex = 0;
+    this.errandCount = this.errandIndex = 0;
     this.routeCount = 0;
     this.routeVersion++;
   }
@@ -804,7 +804,7 @@ export class RideSystem {
     const dest = this.destSpot;
     const plan = this.plan;
     const tile = this.graph.grid.tileSize;
-    const direct = plan.destKind === 'meters' && plan.directOnly ? this.legSteps(plan.destMeters) + 1 : 0;
+    const direct = plan.destKind === 'meters' && plan.errands.length === 0 && plan.stops === 1 ? this.legSteps(plan.destMeters) + 1 : 0;
     const anyFar = direct > 0 && this.anyFar;
     let seen = 0;
     let pick = -1;
@@ -875,35 +875,18 @@ export class RideSystem {
   /**
    * Carpool (DESIGN §9 O9): two drop-offs A and B whose *shorter* order (nearer stop first, then the other)
    * makes the route at least `meters` to drive and at most `routeSlack` longer, each stop well apart from the
-   * pickup and from each other. When no pair is far enough (a fast cab in a small town), pass-through
-   * checkpoints come first, as in solo rides; the order choice starts after them. Sets `dest2`; returns A.
+   * pickup and from each other (phase 7: no checkpoints; the level tiers keep the length inside the town).
+   * Falls back to the longest pair. Sets `dest2`; returns A.
    */
   private pickPair(fromRoad: number, fromSpot: number, meters: number, space2: number): number {
-    const g = this.graph;
-    const t = this.t;
-    const need = this.legSteps(meters);
-    const anyFar = this.anyFar;
-    let cur = fromRoad;
-    let used = 0;
-    for (let legs = 0; legs <= t.maxVia; legs++) {
-      const lo = need + 2 + legs - used;
-      const hi = Math.ceil((need + 2 + legs) * (1 + t.routeSlack)) - used;
-      const fit = this.pairFrom(cur, fromRoad, fromSpot, lo, hi, space2, anyFar);
-      if (fit || legs === t.maxVia) break;
-      const v = this.carpoolVia(cur, fromRoad, lo);
-      if (v < 0) break;
-      used += g.dist(cur, v);
-      cur = v;
-      this.via[this.viaCount++] = v;
-    }
+    const lo = this.legSteps(meters) + 2;
+    const hi = Math.ceil(lo * (1 + this.t.routeSlack));
+    this.pairFrom(fromRoad, fromRoad, fromSpot, lo, hi, space2, this.anyFar);
     const sa = this.spots[this.pairA];
     const sb = this.spots[this.pairB];
-    if (!sa || !sb) {
-      this.viaCount = 0;
-      return -1;
-    }
+    if (!sa || !sb) return -1;
     this.dest2 = this.pairB;
-    this.routeMeters = (used + this.pairLen) * g.grid.tileSize;
+    this.routeMeters = this.pairLen * this.graph.grid.tileSize;
     return this.pairA;
   }
 
@@ -913,11 +896,11 @@ export class RideSystem {
 
   /**
    * A random stop pair from road tile `from` whose shorter order is lo–hi steps (true), else the longest pair
-   * (false). Both stops ≥ `viaMinLegTiles` from `from`, from the pickup and from each other. Writes pairA/B/Len.
+   * (false). Both stops ≥ `errandMinLegTiles` from `from`, from the pickup and from each other. Writes pairA/B/Len.
    */
   private pairFrom(from: number, pickup: number, fromSpot: number, lo: number, hi: number, space2: number, anyFar: boolean): boolean {
     const g = this.graph;
-    const minLeg = this.t.viaMinLegTiles;
+    const minLeg = this.t.errandMinLegTiles;
     let seen = 0;
     let best = -1;
     this.pairA = this.pairB = -1;
@@ -956,34 +939,19 @@ export class RideSystem {
     return false;
   }
 
-  /** A carpool checkpoint: a road tile 30–55% of the remaining steps away, apart from the route so far. */
-  private carpoolVia(cur: number, start: number, remaining: number): number {
+  /**
+   * Longest direct road distance, in steps, from a road tile to an allowed drop-off (-1 if none). With a
+   * `pickup` (≥ 0), only drop-offs no nearer the pickup than `fromRoad` count (the ride leads on).
+   */
+  private reach(fromRoad: number, fromSpot: number, anyFar: boolean, pickup = -1): number {
     const g = this.graph;
-    const minLeg = this.t.viaMinLegTiles;
-    const lo = Math.max(minLeg, Math.ceil(remaining * 0.3));
-    const hi = Math.floor(remaining * 0.55);
-    let seen = 0;
-    let pick = -1;
-    for (let v = 0; v < g.size; v++) {
-      if (!g.isDrivable(v) || g.grid.rule(g.colOf(v), g.rowOf(v))?.kind === 'garagePad') continue;
-      const dv = g.dist(cur, v);
-      if (dv < lo || dv > hi || g.dist(start, v) < minLeg) continue;
-      let clash = false;
-      for (let k = 0; k < this.viaCount; k++) if (g.dist(this.via[k] ?? -1, v) < minLeg) clash = true;
-      if (clash) continue;
-      seen++;
-      if (this.rng() * seen < 1) pick = v;
-    }
-    return pick;
-  }
-
-  /** Longest direct road distance, in steps, from a road tile to an allowed drop-off (-1 if none). */
-  private reach(fromRoad: number, fromSpot: number, anyFar: boolean): number {
+    const back = pickup >= 0 ? g.dist(pickup, fromRoad) : 0;
     let best = -1;
     for (let i = 0; i < this.spots.length; i++) {
       const s = this.spots[i];
       if (!s || !this.dropAllowed(s, i, fromSpot, anyFar)) continue;
-      best = Math.max(best, this.graph.dist(fromRoad, s.roadIndex));
+      if (pickup >= 0 && g.dist(pickup, s.roadIndex) < back) continue;
+      best = Math.max(best, g.dist(fromRoad, s.roadIndex));
     }
     return best;
   }
@@ -997,63 +965,92 @@ export class RideSystem {
   }
 
   /**
-   * 'meters' plans (DESIGN §9): a drop-off whose route is at least `meters` to drive and at most `routeSlack`
-   * longer. With n legs (checkpoints + 1) the road route must be ≥ the driven length + n tiles, because the
-   * cab counts a checkpoint on entering its tile and may stop anywhere in the end tile. When no single
-   * drop-off is far enough (a fast cab in a small town), checkpoints are added: each a road tile far from the
-   * previous points from which the rest of the length can still be found. Falls back to the farthest spot.
+   * 'meters' plans (DESIGN §9 v1.2): a route at least `meters` to drive and at most `routeSlack` longer, from
+   * the pickup through the plan's errand stops (if any) to the drop-off. With n legs the road route must be
+   * ≥ the driven length + n tiles (the cab may stop anywhere in each end tile). Errands split the length into
+   * roughly equal legs; no stop comes back within `errandMinLegTiles` of an earlier point, and the drop-off
+   * prefers not to lead back toward the pickup. A few random tries, then the longest drive available.
    */
   private pickByLength(fromRoad: number, fromSpot: number, meters: number, space2: number): number {
     const t = this.t;
-    const tile = this.graph.grid.tileSize;
-    const need = this.legSteps(meters);
+    const g = this.graph;
+    const tile = g.grid.tileSize;
+    const n = Math.min(this.errandIds.length, this.errandSpots.length);
+    const lo = this.legSteps(meters) + n + 1;
+    const hi = Math.ceil(lo * (1 + t.routeSlack));
     const anyFar = this.anyFar;
     let cur = fromRoad;
     let used = 0;
-    for (let legs = 1; legs <= t.maxVia + 1; legs++) {
-      const lo = need + legs - used;
-      const hi = Math.ceil((need + legs) * (1 + t.routeSlack)) - used;
-      const pick = this.spotAtSteps(cur, fromSpot, lo, hi, space2, anyFar);
-      if (pick >= 0) {
-        this.routeMeters = (used + this.graph.dist(cur, this.spots[pick]?.roadIndex ?? -1)) * tile;
+    // First tries keep the drop-off leading on (not back toward the pickup); then any shape that fits.
+    for (let tries = 0; tries < 2 * Math.max(1, t.errandTries); tries++) {
+      const forward = tries < t.errandTries;
+      this.errandCount = 0;
+      cur = fromRoad;
+      used = 0;
+      for (let k = 0; k < n; k++) {
+        const e = this.pickErrand(cur, fromRoad, fromSpot, lo - used, n + 1 - k, space2, anyFar, forward);
+        const s = this.spots[e];
+        if (!s) break;
+        used += g.dist(cur, s.roadIndex);
+        cur = s.roadIndex;
+        this.errandSpots[this.errandCount++] = e;
+      }
+      if (this.errandCount < n) continue;
+      const pick = this.spotAtSteps(cur, fromRoad, fromSpot, lo - used, hi - used, space2, anyFar, forward);
+      const s = this.spots[pick];
+      if (s) {
+        this.routeMeters = (used + g.dist(cur, s.roadIndex)) * tile;
         return pick;
       }
-      if (legs > t.maxVia || this.plan.directOnly) break;
-      const v = this.pickVia(cur, fromRoad, lo, fromSpot, anyFar);
-      if (v < 0) break;
-      used += this.graph.dist(cur, v);
-      cur = v;
-      this.via[this.viaCount++] = v;
     }
-    // Nothing fits (cannot happen at the tested levels): the longest drive available from here.
+    // Nothing fits (not at the tested tiers): the longest drive available after the errands found.
     let far = -1;
     let farD = -1;
     for (let i = 0; i < this.spots.length; i++) {
       const s = this.spots[i];
       if (!s || !this.dropAllowed(s, i, fromSpot, anyFar)) continue;
-      const d = this.graph.dist(cur, s.roadIndex);
+      const d = g.dist(cur, s.roadIndex);
       if (d > farD) {
         farD = d;
         far = i;
       }
     }
     if (far < 0) {
-      this.viaCount = 0;
+      this.errandCount = 0;
       return -1;
     }
     this.routeMeters = (used + farD) * tile;
     return far;
   }
 
-  /** A random allowed, uncrowded drop-off between lo and hi road steps from `from`, or -1. */
-  private spotAtSteps(from: number, fromSpot: number, lo: number, hi: number, space2: number, anyFar: boolean): number {
+  /** The spot is at least `errandMinLegTiles` from the pickup and from every errand stop chosen so far. */
+  private apart(road: number, pickup: number): boolean {
+    const g = this.graph;
+    const minLeg = this.t.errandMinLegTiles;
+    if (g.dist(pickup, road) < minLeg) return false;
+    for (let k = 0; k < this.errandCount; k++) {
+      const e = this.spots[this.errandSpots[k] ?? -1];
+      if (e && g.dist(e.roadIndex, road) < minLeg) return false;
+    }
+    return true;
+  }
+
+  /**
+   * A random allowed, uncrowded drop-off between lo and hi road steps from `from` and apart from the route's
+   * earlier points, or -1. `forward`: no nearer the pickup than `from` is (a ride doesn't double back).
+   */
+  private spotAtSteps(from: number, pickup: number, fromSpot: number, lo: number, hi: number, space2: number, anyFar: boolean, forward: boolean): number {
+    const g = this.graph;
+    const back = forward ? g.dist(pickup, from) : 0;
     let seen = 0;
     let pick = -1;
     for (let i = 0; i < this.spots.length; i++) {
       const s = this.spots[i];
       if (!s || !this.dropAllowed(s, i, fromSpot, anyFar) || this.crowded(s, space2)) continue;
-      const d = this.graph.dist(from, s.roadIndex);
+      const d = g.dist(from, s.roadIndex);
       if (d < lo || d > hi) continue;
+      if (this.errandCount > 0 && !this.apart(s.roadIndex, pickup)) continue;
+      if (forward && g.dist(pickup, s.roadIndex) < back) continue;
       seen++;
       if (this.rng() * seen < 1) pick = i;
     }
@@ -1061,37 +1058,31 @@ export class RideSystem {
   }
 
   /**
-   * A checkpoint after `cur`: a road tile at least `viaMinLegTiles` from every point of the route so far
-   * (no doubling back over the same corner), from which a drop-off can still close the remaining length.
-   * Random among those; otherwise the one that gets furthest.
+   * An errand stop after `cur`, with `legs` legs (this one included) left to cover `remaining` road steps: a
+   * curb spot about one share of it away (75–135%), apart from the route so far, from which the next leg can
+   * still reach its own share (the last errand: the whole rest, to an allowed drop-off; `forward`: one that
+   * leads on, away from the pickup). Random among those.
    */
-  private pickVia(cur: number, start: number, remaining: number, fromSpot: number, anyFar: boolean): number {
+  private pickErrand(cur: number, pickup: number, fromSpot: number, remaining: number, legs: number, space2: number, anyFar: boolean, forward: boolean): number {
     const g = this.graph;
-    const minLeg = this.t.viaMinLegTiles;
+    const share = remaining / legs;
+    const lo = Math.max(this.t.errandMinLegTiles, Math.floor(share * 0.75));
+    const hi = Math.ceil(share * 1.35);
     let seen = 0;
     let pick = -1;
-    let best = -1;
-    let bestScore = -1;
-    for (let v = 0; v < g.size; v++) {
-      if (!g.isDrivable(v) || this.graph.grid.rule(g.colOf(v), g.rowOf(v))?.kind === 'garagePad') continue;
-      const dv = g.dist(cur, v);
-      if (dv < minLeg || dv >= remaining) continue;
-      if (g.dist(start, v) < minLeg) continue;
-      let clash = false;
-      for (let k = 0; k < this.viaCount; k++) if (g.dist(this.via[k] ?? -1, v) < minLeg) clash = true;
-      if (clash) continue;
-      // +1: the next leg is one more leg (see pickByLength).
-      const rest = remaining - dv + 1;
-      const r = this.reach(v, fromSpot, anyFar);
-      if (r >= rest) {
-        seen++;
-        if (this.rng() * seen < 1) pick = v;
-      } else if (dv + r > bestScore) {
-        bestScore = dv + r;
-        best = v;
-      }
+    for (let i = 0; i < this.spots.length; i++) {
+      const s = this.spots[i];
+      if (!s || i === fromSpot || this.crowded(s, space2)) continue;
+      const d = g.dist(cur, s.roadIndex);
+      if (d < lo || d > hi || !this.apart(s.roadIndex, pickup)) continue;
+      // The rest must still be drivable from here: the next leg's share (the drop-off leg: all of it).
+      const rest = remaining - d;
+      const need = legs > 2 ? Math.ceil(rest / (legs - 1)) : rest;
+      if (this.reach(s.roadIndex, fromSpot, anyFar, forward && legs <= 2 ? pickup : -1) < need) continue;
+      seen++;
+      if (this.rng() * seen < 1) pick = i;
     }
-    return pick >= 0 ? pick : best;
+    return pick;
   }
 
   private pickInRange(fromSpot: number, space2: number): number {

@@ -213,11 +213,11 @@ body {
   }
 }
 
-.edge-arrow.checkpoint {
+.edge-arrow.errand {
   background: #ffb347;
 }
 
-.edge-arrow.checkpoint .edge-arrow-pointer::after {
+.edge-arrow.errand .edge-arrow-pointer::after {
   border-left-color: #ffb347;
 }
 

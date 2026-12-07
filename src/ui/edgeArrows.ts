@@ -5,13 +5,14 @@ import { fromPerimeter, spreadOnPerimeter, toPerimeter, type EdgeRect } from './
 /**
  * `garage` = an upgrade is affordable (lit, pulsing); `garageIdle` = always-on, subdued (DESIGN §7).
  * `park`, `owner`, `gate` = objective markers (R4: the O2 park and scarf owner, the O3 test-drive gate).
+ * `errand` = the next errand stop; its icon is the errand's own (💍, 💐, 🎁), passed to `point`.
  */
-export type ArrowKind = 'passenger' | 'destination' | 'checkpoint' | 'cab' | 'garage' | 'garageIdle' | 'park' | 'owner' | 'gate';
+export type ArrowKind = 'passenger' | 'destination' | 'errand' | 'cab' | 'garage' | 'garageIdle' | 'park' | 'owner' | 'gate';
 
 const ICON: Record<ArrowKind, string> = {
   passenger: '🙋',
   destination: '🏁',
-  checkpoint: '🚩',
+  errand: '🛍️',
   cab: '🚕',
   garage: '🔧',
   garageIdle: '🔧',
@@ -23,17 +24,19 @@ const ICON: Record<ArrowKind, string> = {
 interface Slot {
   el: HTMLElement;
   pointer: HTMLElement;
-  icon: HTMLElement;
+  iconEl: HTMLElement;
   shown: boolean;
   x: number;
   y: number;
   angle: number;
   kind: ArrowKind | null;
+  icon: string;
   /** This frame's layout, written to the DOM in end() once overlaps are resolved. */
   nextX: number;
   nextY: number;
   nextAngle: number;
   nextKind: ArrowKind;
+  nextIcon: string;
 }
 
 /**
@@ -63,23 +66,25 @@ export class EdgeArrows {
       el.className = 'edge-arrow hidden';
       const pointer = document.createElement('div');
       pointer.className = 'edge-arrow-pointer';
-      const icon = document.createElement('span');
-      icon.className = 'edge-arrow-icon';
-      el.append(pointer, icon);
+      const iconEl = document.createElement('span');
+      iconEl.className = 'edge-arrow-icon';
+      el.append(pointer, iconEl);
       container.appendChild(el);
       this.slots.push({
         el,
         pointer,
-        icon,
+        iconEl,
         shown: false,
         x: Number.NaN,
         y: Number.NaN,
         angle: Number.NaN,
         kind: null,
+        icon: '',
         nextX: 0,
         nextY: 0,
         nextAngle: 0,
         nextKind: 'passenger',
+        nextIcon: '',
       });
     }
     this.perim = new Float64Array(count);
@@ -90,8 +95,11 @@ export class EdgeArrows {
     this.used = 0;
   }
 
-  /** Shows an arrow for a world point if it is off screen. `w`/`h` are the frame size in CSS px. */
-  point(x: number, z: number, kind: ArrowKind, w: number, h: number): void {
+  /**
+   * Shows an arrow for a world point if it is off screen. `w`/`h` are the frame size in CSS px; `icon`
+   * overrides the kind's icon (errands).
+   */
+  point(x: number, z: number, kind: ArrowKind, w: number, h: number, icon: string = ICON[kind]): void {
     const slot = this.slots[this.used];
     if (!slot) return;
     const ndc = this.v.set(x, 1, z).project(this.camera);
@@ -117,6 +125,7 @@ export class EdgeArrows {
     slot.nextY = cy + sy * k;
     slot.nextAngle = Math.round((Math.atan2(sy, sx) * 180) / Math.PI);
     slot.nextKind = kind;
+    slot.nextIcon = icon;
     const r = this.rect;
     r.left = w / 2 - halfW;
     r.right = w / 2 + halfW;
@@ -137,7 +146,7 @@ export class EdgeArrows {
       const slot = this.slots[i];
       if (!slot) continue;
       fromPerimeter(r, this.perim[i] ?? 0, this.at);
-      this.write(slot, Math.round(this.at.x), Math.round(this.at.y), slot.nextAngle, slot.nextKind);
+      this.write(slot, Math.round(this.at.x), Math.round(this.at.y), slot.nextAngle, slot.nextKind, slot.nextIcon);
     }
     for (let i = this.used; i < this.slots.length; i++) {
       const slot = this.slots[i];
@@ -148,7 +157,7 @@ export class EdgeArrows {
     }
   }
 
-  private write(slot: Slot, px: number, py: number, angle: number, kind: ArrowKind): void {
+  private write(slot: Slot, px: number, py: number, angle: number, kind: ArrowKind, icon: string): void {
     if (!slot.shown) {
       slot.shown = true;
       slot.el.classList.remove('hidden');
@@ -156,8 +165,11 @@ export class EdgeArrows {
     if (slot.kind !== kind) {
       if (slot.kind) slot.el.classList.remove(slot.kind);
       slot.el.classList.add(kind);
-      slot.icon.textContent = ICON[kind];
       slot.kind = kind;
+    }
+    if (slot.icon !== icon) {
+      slot.iconEl.textContent = icon;
+      slot.icon = icon;
     }
     if (px !== slot.x || py !== slot.y) {
       slot.el.style.transform = `translate(${px}px, ${py}px)`;

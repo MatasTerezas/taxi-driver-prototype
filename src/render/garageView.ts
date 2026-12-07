@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { palette } from '../config/render';
 import type { GarageSignTuning } from '../config/ui';
 import type { TownGrid } from '../world/townGrid';
+import { signTexture } from './signTexture';
 
 const padVertex = /* glsl */ `
 varying vec2 vUv;
@@ -30,38 +31,6 @@ void main() {
   gl_FragColor = vec4(uColor, a);
 }
 `;
-
-/** The sign board: `🔧 GARAGE` in the garage colour, or a grey `🔒 CLOSED` before O3 (DESIGN §7 tiers). */
-function signTexture(text: string, color: number): THREE.CanvasTexture {
-  // 2× the old 256×96 board, so it stays crisp at phone pixel ratios.
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 192;
-  const g = c.getContext('2d');
-  if (g) {
-    g.fillStyle = `#${color.toString(16).padStart(6, '0')}`;
-    g.beginPath();
-    // roundRect is missing on iOS < 16: fall back to a square board.
-    if (typeof g.roundRect === 'function') g.roundRect(10, 10, 492, 172, 52);
-    else g.rect(10, 10, 492, 172);
-    g.fill();
-    g.lineWidth = 12;
-    g.strokeStyle = '#ffffff';
-    g.stroke();
-    // A dark outline under the white text, so it reads over bright ground too.
-    g.font = '900 88px system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.lineWidth = 10;
-    g.strokeStyle = 'rgba(60, 30, 20, 0.55)';
-    g.strokeText(text, 256, 102);
-    g.fillStyle = '#ffffff';
-    g.fillText(text, 256, 102);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
 
 /**
  * The garage landmark marker (DESIGN §7 goal visibility): a camera-facing sign over the garage and a
