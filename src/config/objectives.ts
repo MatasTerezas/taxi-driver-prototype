@@ -539,7 +539,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     },
     garage: 'all',
     maxLevels: LV3,
-    startToast: '\u{1F3A8} Paint shop open!',
+    // The unlock toast after it says what is new at the garage ("Lv3 upgrades + paint!"): this one sets the scene.
+    startToast: '\u{1F3A8} Time for a new look!',
     traffic: 6,
     steps: [
       {
