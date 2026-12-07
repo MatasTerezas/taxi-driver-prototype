@@ -3,7 +3,7 @@ import type { HudTuning } from '../config/ui';
 import type { RideSystem } from '../game/rides';
 
 /** Pill icon per passenger tip rule (DESIGN §7 table). */
-const RULE_ICON: Record<string, string> = { regular: '\u{1F3C1}', hurry: '⏱', thrill: '\u{1F60E}', careful: '\u{1F382}', vip: '\u{1F3A9}' };
+const RULE_ICON: Record<string, string> = { regular: '\u{1F3C1}', hurry: '⏱\u{FE0F}', thrill: '\u{1F60E}', careful: '\u{1F382}', vip: '\u{1F3A9}' };
 
 interface Coin {
   el: HTMLElement;
@@ -28,6 +28,9 @@ export class RideHud {
   private readonly flag: HTMLElement;
   private readonly extra: HTMLElement;
   private shownExtra = '';
+  /** Drift seconds last frame, and when they last grew (the 💨 indicator). */
+  private lastDrift = 0;
+  private driftSeenAt = -1;
   private shownRule = '';
   private readonly pop: HTMLElement;
   private readonly coins: Coin[] = [];
@@ -158,6 +161,7 @@ export class RideHud {
         const rule = TIP_RULES[rides.rule];
         this.tipStart = Math.max(1, rides.tip.fare * Math.max(rule.startPct, 'maxPct' in rule ? rule.maxPct : 0));
         this.shownFare = this.shownTip = this.shownFill = -1;
+        this.lastDrift = 0;
         if (rides.rule !== this.shownRule) {
           this.shownRule = rides.rule;
           this.flag.textContent = RULE_ICON[rides.rule] ?? RULE_ICON.regular ?? '';
@@ -166,9 +170,14 @@ export class RideHud {
     }
     if (riding) {
       const s = rides.tip;
-      // Cake slices (careful, VIP) or the rush-hour streak (DESIGN §9 O6, O8).
+      // Cake slices (careful), the rush-hour streak (O8), or 💨 while a drift adds to the tip (thrill, VIP).
       const mult = rides.plan.tipMult;
-      const extra = s.slices > 0 || s.slicesLost > 0 ? `\u{1F370}×${s.slices}` : mult > 1 ? `\u{1F525}×${mult}` : '';
+      // Held briefly, so it doesn't flicker on frames without a sim step (high refresh rates).
+      if (s.driftSec > this.lastDrift) this.driftSeenAt = this.time;
+      this.lastDrift = s.driftSec;
+      const drifting = s.driftSec > 0 && this.time - this.driftSeenAt < 0.3;
+      const extra =
+        s.slices > 0 || s.slicesLost > 0 ? `\u{1F370}×${s.slices}` : mult > 1 ? `\u{1F525}×${mult}` : drifting ? '\u{1F4A8} +' : '';
       if (extra !== this.shownExtra) {
         const lost = extra.length > 0 && this.shownExtra.length > 0 && extra < this.shownExtra && s.slicesLost > 0;
         this.shownExtra = extra;
@@ -193,7 +202,8 @@ export class RideHud {
       if (fill !== this.shownFill) {
         this.shownFill = fill;
         this.tipFill.style.transform = `scaleX(${fill / 100})`;
-        this.pill.classList.toggle('draining', (s.elapsed > s.parTime && TIP_RULES[rides.rule].drainPctPerSec > 0) || !s.driverAboard);
+        // The bar shrinks from the start (steady drain); red once past par, or while the driver is out.
+        this.pill.classList.toggle('draining', (s.drainRate > 0 && s.elapsed > s.parTime) || !s.driverAboard);
       }
     }
 

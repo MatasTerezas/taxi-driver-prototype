@@ -12,11 +12,19 @@ export function computeParTime(routeMeters: number, t: Pick<RidesTuning, 'parSpe
 
 /**
  * Par time for a rule (DESIGN §7): rules with `parFrac` (in a hurry, VIP) measure it against the cab's own
- * top speed, so upgrading doesn't make them trivial; the rest use the default par.
+ * top speed, so upgrading doesn't make them trivial; the rest use the default par. `stops` = extra stops on
+ * the way (errands, a carpool's first drop-off), each allowed `parStopSec`.
  */
-export function parTimeFor(rule: TipRuleData, routeMeters: number, topSpeed: number, t: Pick<RidesTuning, 'parSpeed' | 'parGrace'>): number {
-  if (rule.parFrac && topSpeed > 0) return Math.max(0, routeMeters) / (rule.parFrac * topSpeed) + t.parGrace;
-  return computeParTime(routeMeters, t);
+export function parTimeFor(
+  rule: TipRuleData,
+  routeMeters: number,
+  topSpeed: number,
+  t: Pick<RidesTuning, 'parSpeed' | 'parGrace' | 'parStopSec'>,
+  stops = 0,
+): number {
+  const extra = stops * t.parStopSec;
+  if (rule.parFrac && topSpeed > 0) return Math.max(0, routeMeters) / (rule.parFrac * topSpeed) + t.parGrace + extra;
+  return computeParTime(routeMeters, t) + extra;
 }
 
 /** Driving signals a tip rule reads each step (from the cab, DESIGN §7). */
@@ -53,16 +61,20 @@ export interface TipState {
   driftSec: number;
   /** Assist (DESIGN §9 O6): the cargo stops losing slices. */
   protect: boolean;
+  /** Draining rules: tip lost per second aboard, $ (set at boarding: the start tip over par + grace). */
+  drainRate: number;
+  /** Sideways acceleration smoothed over `roughTuning.lateralTau`, m/s² (swerves, not one-step spikes). */
+  lateral: number;
 }
 
 export function newTipState(): TipState {
-  return { fare: 0, parTime: 0, elapsed: 0, driverAboard: true, tip: 0, slices: 0, sliceCooldown: 0, slicesLost: 0, driftSec: 0, protect: false };
+  return { fare: 0, parTime: 0, elapsed: 0, driverAboard: true, tip: 0, slices: 0, sliceCooldown: 0, slicesLost: 0, driftSec: 0, protect: false, drainRate: 0, lateral: 0 };
 }
 
 /**
  * A tip rule (DESIGN §7): one per passenger type, all data. One strategy reads every optional part of the
- * data: a drain after par time (regular, in a hurry), growth per drift second (thrill seeker), cargo slices
- * lost to rough driving (careful), an early-arrival bonus (in a hurry) and any mix of them (VIP).
+ * data: a steady drain from boarding to zero at par + grace (regular, in a hurry, VIP), growth per drift
+ * second (thrill seeker, VIP), cargo slices lost to rough driving (careful) and an early-arrival bonus (in a hurry).
  */
 export interface TipStrategy {
   start(s: TipState): void;
@@ -71,10 +83,14 @@ export interface TipStrategy {
   bonus(s: TipState): number;
 }
 
-/** A move rough enough to cost a cake slice: a bump, a hard brake or a hard swerve (DESIGN §9 O6). */
-export function isRough(sig: TipSignals, t: typeof roughTuning = roughTuning): boolean {
+/**
+ * A move rough enough to cost a cake slice (DESIGN §9 O6): a real bump, a hard stop from speed or a hard
+ * swerve. `lateral` = the smoothed sideways acceleration (`TipState.lateral`), so a one-step spike from a
+ * wall scrape or a slip correction doesn't count as a swerve.
+ */
+export function isRough(sig: TipSignals, lateral: number, t: typeof roughTuning = roughTuning): boolean {
   const hardBrake = -sig.accelForward >= t.brakeFrac * sig.brakeDecel && sig.speed >= t.brakeMinSpeedFrac * sig.topSpeed;
-  return sig.bump >= t.bumpSpeed || hardBrake || Math.abs(sig.accelLateral) >= t.lateralPerTopSpeed * sig.topSpeed;
+  return sig.bump >= t.bumpSpeed || hardBrake || Math.abs(lateral) >= t.lateralPerTopSpeed * sig.topSpeed;
 }
 
 export function makeTipStrategy(d: TipRuleData): TipStrategy {
@@ -83,23 +99,25 @@ export function makeTipStrategy(d: TipRuleData): TipStrategy {
   return {
     start(s) {
       s.tip = s.fare * d.startPct;
+      s.drainRate = d.drainGraceSec !== undefined ? s.tip / Math.max(1, s.parTime + d.drainGraceSec) : 0;
+      s.lateral = 0;
       s.slices = slices;
       s.sliceCooldown = 0;
       s.slicesLost = 0;
       s.driftSec = 0;
     },
     update(s, dt, sig) {
-      let rate = 0;
-      if (!s.driverAboard) rate = d.waitDrainPctPerSec;
-      else if (s.elapsed > s.parTime) rate = d.drainPctPerSec;
-      if (rate > 0) s.tip = Math.max(0, s.tip - s.fare * rate * dt);
+      // Aboard: the steady drain (zero at par + grace); the driver out: the waiting drain (DESIGN §4).
+      const loss = s.driverAboard ? s.drainRate : s.fare * d.waitDrainPctPerSec;
+      if (loss > 0) s.tip = Math.max(0, s.tip - loss * dt);
       if (d.driftPctPerSec && sig.drifting && s.driverAboard) {
         s.driftSec += dt;
         s.tip = Math.min(s.fare * cap, s.tip + s.fare * d.driftPctPerSec * dt);
       }
       if (slices > 0) {
+        s.lateral += (sig.accelLateral - s.lateral) * Math.min(1, dt / roughTuning.lateralTau);
         s.sliceCooldown = Math.max(0, s.sliceCooldown - dt);
-        if (!s.protect && s.slices > 0 && s.sliceCooldown <= 0 && isRough(sig)) {
+        if (!s.protect && s.slices > 0 && s.sliceCooldown <= 0 && isRough(sig, s.lateral)) {
           s.slices--;
           s.slicesLost++;
           s.sliceCooldown = roughTuning.cooldown;

@@ -654,7 +654,7 @@ export class RideSystem {
     this.activeRule = this.tipRule;
     const s = this.tip;
     s.fare = computeFare(this.routeMeters, this.t);
-    s.parTime = parTimeFor(TIP_RULES[this.activeRule], this.routeMeters, this.topSpeed, this.t);
+    s.parTime = parTimeFor(TIP_RULES[this.activeRule], this.routeMeters, this.topSpeed, this.t, this.errandCount + (this.dest2 >= 0 ? 1 : 0));
     s.elapsed = 0;
     s.driverAboard = true;
     s.protect = false;

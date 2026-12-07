@@ -366,7 +366,7 @@ const loop = new FixedLoop({
       cakeSlices = 0;
     }
     if (re.errandDone) audio.errand();
-    if (re.early) objHud.toast('⏱ Early bonus!');
+    if (re.early) objHud.toast('⏱\u{FE0F} Early bonus!');
     if (re.firstStop) objHud.toast('👋 One friend out!');
     // O6 cake: a lost slice hops the box, squishes and pops over the cab (DESIGN §9 cargo).
     const lost = game.rides.phase === 'riding' ? game.rides.tip.slicesLost : 0;

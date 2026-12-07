@@ -29,6 +29,12 @@ export interface TrafficObstacle {
   z: number;
 }
 
+/** The cab's body for contacts: two circles along it, like the traffic cars (src/config/car.ts). */
+export interface CabBody {
+  bodyRadius: number;
+  bodyCircleOffset: number;
+}
+
 /** The cab as traffic sees it on contact. */
 export interface TrafficCab {
   x: number;
@@ -57,6 +63,7 @@ export class Traffic {
   constructor(
     private readonly grid: TownGrid,
     private readonly t: TrafficTuning,
+    private readonly body: CabBody,
     private readonly rng: () => number = Math.random,
   ) {
     for (let i = 0; i < t.pool; i++) {
@@ -175,20 +182,23 @@ export class Traffic {
     c.row += c.dr;
   }
 
-  /** Circle pairs (two along each body): the cab is pushed out, the traffic car waits a moment. */
+  /**
+   * Circle pairs (two along each body, each its own size): the cab is pushed out, the traffic car waits a
+   * moment. Phase 7: the cab uses its own body (it used the traffic car's, 0.15 m too wide).
+   */
   private contact(c: TrafficCar, cab: TrafficCab): void {
     const t = this.t;
     const cfx = Math.sin(cab.yaw);
     const cfz = Math.cos(cab.yaw);
     const tfx = Math.sin(c.yaw);
     const tfz = Math.cos(c.yaw);
-    const r = t.radius * 2;
+    const r = t.radius + this.body.bodyRadius;
     for (let i = 0; i < 2; i++) {
       const si = i === 0 ? 1 : -1;
       for (let j = 0; j < 2; j++) {
         const sj = j === 0 ? 1 : -1;
-        const ax = cab.x + cfx * t.circleOffset * si;
-        const az = cab.z + cfz * t.circleOffset * si;
+        const ax = cab.x + cfx * this.body.bodyCircleOffset * si;
+        const az = cab.z + cfz * this.body.bodyCircleOffset * si;
         const bx = c.x + tfx * t.circleOffset * sj;
         const bz = c.z + tfz * t.circleOffset * sj;
         const dx = ax - bx;

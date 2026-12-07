@@ -106,7 +106,8 @@ export const UPGRADES = {
   },
   tires: {
     name: 'Tires',
-    icon: '\u{1F6DE}',
+    // 🏎️ (Unicode 7), not 🛞 (Unicode 14: an empty box on phones from before ~2022).
+    icon: '\u{1F3CE}\u{FE0F}',
     curve: 'tiresCurve',
     stats: [
       { car: 'grip', lv5: 'tiresGripLv5' },

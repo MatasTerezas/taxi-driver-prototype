@@ -39,6 +39,8 @@ interface Style {
   stick: number;
   /** Seconds of hesitation before moving off after a stop, and in the shop. */
   hesitate: number;
+  /** Ease off before corners at speed (default true). */
+  cornerEase?: boolean;
 }
 
 const FAST: Style = { level: -1, stick: 1, hesitate: 0 };
@@ -169,7 +171,15 @@ class Bot {
       inp.dirZ = Math.cos(turn);
     }
     // Ease off for the last metres before a stop, as a player would.
-    inp.magnitude = stopR > 0 && near < 14 ? Math.min(this.s.stick, 0.45) : corner && c.speed > 12 ? Math.min(this.s.stick, 0.55) : this.s.stick;
+    inp.magnitude = stopR > 0 && near < 14 ? Math.min(this.s.stick, 0.45) : corner && c.speed > 12 && this.s.cornerEase !== false ? Math.min(this.s.stick, 0.55) : this.s.stick;
+    // A traffic car ahead in the cab's path: slow down behind it, as a player does (never ram it).
+    const fx = Math.sin(c.yaw);
+    const fz = Math.cos(c.yaw);
+    for (const q of g.traffic.cars) {
+      if (!q.active) continue;
+      const along = (q.x - c.x) * fx + (q.z - c.z) * fz;
+      if (along > 0 && along < 16 && Math.abs((q.x - c.x) * fz - (q.z - c.z) * fx) < 2.6) inp.magnitude = Math.min(inp.magnitude, along < 7 ? 0 : 0.3);
+    }
   }
 
   private shop(): void {
@@ -269,5 +279,38 @@ describe('bot runs (R4): fastest and slow play per ride objective land in 30–9
     );
     console.log(`bot runs (seeded):\n${lines.join('\n')}`);
     expect(results.length).toBe(RIDE_OBJECTIVES.length * 2);
+  });
+});
+
+describe('cake calibration (DESIGN §9 O6, phase 7): the real sim at the O6 tier, no easing off before corners', () => {
+  /** Cake slices lost on one O6 ride. */
+  function slicesLost(stick: number, seed: number): number {
+    vi.spyOn(Math, 'random').mockImplementation(mulberry32(seed));
+    const grid = new TownGrid(TOWN_MAP, TILE_RULES, TILE_SIZE);
+    const g = new Game(grid, new TileCollisionWorld(grid));
+    const index = OBJECTIVES.findIndex((o) => o.id === 'O6');
+    for (const u of UPGRADE_IDS) g.garage.state.levels[u] = OBJECTIVES[index]?.maxLevels[u] ?? 0;
+    g.objectives.start(index);
+    g.mode = 'drive';
+    const bot = new Bot(g, { level: -1, stick, hesitate: 0.3, cornerEase: false });
+    let lost = 0;
+    for (let i = 0; i < 100 / DT && g.objectives.index === index; i++) {
+      bot.step();
+      g.step(bot.input, DT);
+      if (g.rides.phase === 'riding') lost = g.rides.tip.slicesLost;
+      g.consumeEvents();
+      g.rides.consumeEvents();
+      g.objectives.consumeEvents();
+    }
+    return lost;
+  }
+
+  it('a brisk drive (70% stick) loses at most one slice; flat out without slowing down loses several', () => {
+    const seeds = [101, 202, 303, 404, 505];
+    const brisk = seeds.map((s) => slicesLost(0.7, s));
+    const reckless = seeds.map((s) => slicesLost(1, s));
+    console.log(`cake slices lost per ride: brisk 70% ${brisk.join(' ')} · flat out ${reckless.join(' ')}`);
+    for (const n of brisk) expect(n).toBeLessThanOrEqual(1);
+    expect(reckless.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(seeds.length);
   });
 });

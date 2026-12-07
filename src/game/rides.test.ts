@@ -136,7 +136,10 @@ describe('pickup and boarding (R2)', () => {
     expect(s.rides.routeMeters).toBeGreaterThanOrEqual(s.tuning.rideMinDistance);
     expect(s.rides.routeMeters).toBeLessThanOrEqual(s.tuning.rideMaxDistance);
     expect(s.rides.tip.fare).toBeGreaterThan(0);
-    expect(s.rides.tip.tip).toBeCloseTo(s.rides.tip.fare * TIP_RULES.regular.startPct);
+    // The tip starts at the rule's share of the fare and drains from the first step (phase 7).
+    const t = s.rides.tip;
+    expect(t.tip).toBeCloseTo(t.fare * TIP_RULES.regular.startPct - t.drainRate * t.elapsed, 5);
+    expect(t.drainRate).toBeCloseTo((t.fare * TIP_RULES.regular.startPct) / (t.parTime + TIP_RULES.regular.drainGraceSec), 5);
   });
 
   it('does not pick up while rolling, outside the radius, or on foot', () => {

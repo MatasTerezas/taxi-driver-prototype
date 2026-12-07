@@ -57,6 +57,8 @@ export const ridesTuning = {
    */
   parSpeed: 8,
   parGrace: 4,
+  /** Par time added per extra stop on the way (an errand, a carpool's first drop-off), s. */
+  parStopSec: 3,
   /**
    * Objective rides are sized in seconds, not metres (DESIGN §9 v1.0): the driven route is at least the
    * objective's *fastest* seconds × the cab's effective top speed, so the 30 s floor holds at any level.
@@ -90,18 +92,20 @@ export type RidesTuning = typeof ridesTuning;
 /**
  * Tip rules as data (DESIGN §7): one per passenger type; objectives pick one by id. One strategy in
  * src/game/tips.ts reads every optional part. Percentages are of the fare.
+ * Phase 7: a draining tip drains steadily from the moment the passenger is aboard and reaches zero at par
+ * time + `drainGraceSec` (it used to hold until par and then crash, phone test 2026-12-06).
  */
 export const TIP_RULES = {
-  /** Regular townsfolk: starts at +30 %, drains slowly after par time, and while the driver is out. */
-  regular: { kind: 'regular', startPct: 0.3, drainPctPerSec: 0.015, waitDrainPctPerSec: 0.03 },
-  /** In a hurry (O4): a big tip that drains fast after a par set by the cab's own top speed; early = bonus. */
-  hurry: { kind: 'hurry', startPct: 0.6, drainPctPerSec: 0.05, waitDrainPctPerSec: 0.08, parFrac: 0.7, earlyBonusPct: 0.2 },
-  /** Thrill seeker (O5): starts small and grows with every second of drifting ("Wheee!"). */
-  thrill: { kind: 'thrill', startPct: 0.1, drainPctPerSec: 0, waitDrainPctPerSec: 0.03, driftPctPerSec: 0.25, maxPct: 1 },
-  /** Careful (O6, grandma's cake): six slices; each bump, hard brake or hard swerve costs one. */
-  careful: { kind: 'careful', startPct: 0.6, drainPctPerSec: 0.01, waitDrainPctPerSec: 0.03, slices: 6 },
-  /** VIP (O10): a mix: a par to beat, drift bonus, and rough driving costs. */
-  vip: { kind: 'vip', startPct: 0.5, drainPctPerSec: 0.02, waitDrainPctPerSec: 0.05, parFrac: 0.6, driftPctPerSec: 0.12, maxPct: 1, slices: 5 },
+  /** Regular townsfolk: starts at +50 %, drains slowly to zero 20 s after par; arriving at par keeps ~40 %. */
+  regular: { kind: 'regular', startPct: 0.5, drainGraceSec: 20, waitDrainPctPerSec: 0.03 },
+  /** In a hurry (O4): a big tip that drains fast, to zero 8 s after a par set by the cab's own top speed; early = bonus. */
+  hurry: { kind: 'hurry', startPct: 0.8, drainGraceSec: 8, waitDrainPctPerSec: 0.08, parFrac: 0.7, earlyBonusPct: 0.2 },
+  /** Thrill seeker (O5): starts small and grows with every second of drifting ("Wheee!"). No time drain. */
+  thrill: { kind: 'thrill', startPct: 0.1, waitDrainPctPerSec: 0.03, driftPctPerSec: 0.25, maxPct: 1 },
+  /** Careful (O6, grandma's cake): six slices; a real bump, a hard stop from speed or a hard swerve costs one. No time drain. */
+  careful: { kind: 'careful', startPct: 0.6, waitDrainPctPerSec: 0.03, slices: 6 },
+  /** VIP (O10): be quick (drains to zero 15 s after a par from the cab's top speed) and stylish (drifts add to it). */
+  vip: { kind: 'vip', startPct: 0.5, drainGraceSec: 15, waitDrainPctPerSec: 0.05, parFrac: 0.6, driftPctPerSec: 0.15, maxPct: 1 },
 } as const satisfies Record<string, TipRuleData>;
 
 export type TipRuleId = keyof typeof TIP_RULES;
@@ -110,8 +114,8 @@ export interface TipRuleData {
   /** Passenger type label (HUD styling, docs). */
   kind: string;
   startPct: number;
-  /** Drain per second after par time. */
-  drainPctPerSec: number;
+  /** Draining tip: from boarding, the starting tip drains linearly to zero at par time + this, s. */
+  drainGraceSec?: number;
   /** Drain per second while the driver is out of the cab with the passenger waiting (DESIGN §4). */
   waitDrainPctPerSec: number;
   /** Par time from the cab's own top speed: route ÷ (parFrac × top speed) + grace. */
@@ -127,21 +131,24 @@ export interface TipRuleData {
 
 /**
  * Rough driving (DESIGN §9 O6): what costs a slice of the careful passenger's cake. Thresholds scale with the
- * cab's own top speed and brake, because upgrades multiply the forces (measured in the car sim, phase 6: a 90°
- * turn at 40% stick is 15 m/s² sideways at Lv0, 34 at Lv5; a 45° bend at full speed 27 and 58). Letting go
- * of the stick always stops hard (arcade stop), so that only counts above a speed: slowing down first is the
- * skill O6 teaches.
+ * cab's own top speed and brake, because upgrades multiply the forces. Phase 7 recalibration (the phone test
+ * lost slices on a normal drive), measured on the real sim in bot.test.ts at Lv2: a brisk 70% stick drive
+ * peaks at 1.8 × top speed sideways (smoothed) and loses no slice; full stick without easing off loses ~2 per
+ * ride (hard stops from speed). Letting go of the stick always stops hard (arcade stop), so that only counts
+ * from real speed: slowing down first is the skill O6 teaches.
  */
 export const roughTuning = {
-  /** Wall or traffic impact, m/s. */
-  bumpSpeed: 2.5,
+  /** Wall or traffic impact, m/s: a gentle nudge (≤ ~4 m/s) is free. */
+  bumpSpeed: 4.5,
   /** Braking at ≥ this fraction of the cab's release brake, while faster than this fraction of its top speed. */
   brakeFrac: 0.75,
-  brakeMinSpeedFrac: 0.45,
-  /** Sideways acceleration ≥ this × top speed (m/s² per m/s): Lv0 ~24, a full-speed 45° bend counts, a 40% turn doesn't. */
-  lateralPerTopSpeed: 1.6,
+  brakeMinSpeedFrac: 0.7,
+  /** Smoothed sideways acceleration ≥ this × top speed (m/s² per m/s): Lv2 ~39 m/s². */
+  lateralPerTopSpeed: 2,
+  /** Smoothing of the sideways acceleration for swerves, s. */
+  lateralTau: 0.12,
   /** After a lost slice, the next can't go for this long, s. */
-  cooldown: 0.9,
+  cooldown: 1.2,
 };
 
 /** The free-roam passenger's rule. */

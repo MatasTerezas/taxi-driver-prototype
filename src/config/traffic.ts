@@ -9,11 +9,19 @@ export const trafficTuning = {
   /** Cruise speed and acceleration, m/s and m/s². */
   speed: 7.5,
   accel: 6,
-  /** Lane centre, m right of the road's centre line. */
-  laneOffset: 2.4,
-  /** Yield: something within this far ahead, m, and this close to the lane, m, makes the car stop. */
+  /**
+   * Lane centre, m right of the road's centre line (roads are 10 m wide). Phase 7: 2.9 (was 2.4), so a cab
+   * driving the route line down the centre passes traffic both ways with ~0.75 m to spare (cab half-width 1.0
+   * + car 1.15 = 2.15); the cars still keep ~0.9 m off the curb. Tested in traffic.test.ts.
+   */
+  laneOffset: 2.9,
+  /**
+   * Yield: the cab (or anything) within this far ahead, m, and this close to the lane centre, m, makes the car
+   * brake to a stop. 2.6 > 2.15 (the bodies' half-widths), so it stops for anything that would touch it,
+   * but not for a cab passing on the centre line.
+   */
   yieldAhead: 9,
-  yieldHalfWidth: 2.4,
+  yieldHalfWidth: 2.6,
   /** Held up this long, s, the car reappears elsewhere. */
   respawnAfter: 4,
   /** After a bump the car waits this long, s. */

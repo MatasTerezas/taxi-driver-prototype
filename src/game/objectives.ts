@@ -694,7 +694,7 @@ export class ObjectiveRunner {
         break;
       }
       case 'brakeHint':
-        this.events.toast = '\u{1F6DE} Hold BRAKE in the turn';
+        this.events.toast = '\u{1F4A8} Hold BRAKE in the turn';
         break;
       case 'lastCall':
         // "Last call!" (O8): a passenger right next to the cab, so the final seconds still pay.

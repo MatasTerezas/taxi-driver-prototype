@@ -452,7 +452,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
         hints: {
           drive: { icon: '\u{1F48D}', text: 'Find the groom' },
           boarding: { icon: '\u{1F48D}', text: 'Hop in!' },
-          riding: { icon: '⏱', text: 'Hurry! Cut corners' },
+          riding: { icon: '⏱\u{FE0F}', text: 'Hurry! Cut corners' },
           foot: backToCab,
         },
       },
@@ -481,7 +481,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
           drive: { icon: '\u{1F60E}', text: 'Find the thrill seeker' },
           boarding: { icon: '\u{1F60E}', text: 'Hop in!' },
           // The one-time introduction of the Brake button (DESIGN §9 O5): only this ride shows it.
-          riding: { icon: '\u{1F6DE}', text: 'Hold BRAKE to drift' },
+          riding: { icon: '\u{1F4A8}', text: 'Hold BRAKE to drift' },
           foot: backToCab,
         },
       },
@@ -608,15 +608,15 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [8, 14], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 24, stops: 2 } },
     garage: 'all',
     maxLevels: LV3,
-    startToast: '\u{1F46F} Two friends, two stops',
+    startToast: '\u{1F91D} Two friends, two stops',
     bonus: 10,
     traffic: 6,
     steps: [
       {
         kind: 'ride',
         hints: {
-          drive: { icon: '\u{1F46F}', text: 'Find the friends' },
-          boarding: { icon: '\u{1F46F}', text: 'Hop in!' },
+          drive: { icon: '\u{1F91D}', text: 'Find the friends' },
+          boarding: { icon: '\u{1F91D}', text: 'Hop in!' },
           riding: { icon: '\u{1F9ED}', text: 'Pick your order' },
           foot: backToCab,
         },
@@ -626,7 +626,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
   {
     id: 'O10',
     name: 'The Big Fare',
-    teaches: 'Mastery: a VIP across town to the harbour at sunset (speed, drift and care)',
+    teaches: 'Mastery: a VIP with two errands, then the harbour at sunset (speed and drift style)',
     targetSec: 75,
     rangeSec: [60, 90],
     assist: 'shortRoute',
@@ -645,7 +645,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     },
     garage: 'all',
     maxLevels: LV3,
-    startToast: '\u{1F3A9} The Big Fare!',
+    // The VIP rule in one line (phase 7: no cake slices here, that is O6's rule): quick, and drifts add style.
+    startToast: '\u{1F3A9} VIP! Be quick, drift in style',
     bonus: 20,
     traffic: 6,
     finale: true,
@@ -655,7 +656,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
         hints: {
           drive: { icon: '\u{1F3A9}', text: 'Find the VIP' },
           boarding: { icon: '\u{1F3A9}', text: 'Hop in!' },
-          riding: { icon: '\u{1F305}', text: 'To the harbour!' },
+          riding: { icon: '\u{1F4A8}', text: 'Drift for big tips' },
           foot: backToCab,
         },
       },

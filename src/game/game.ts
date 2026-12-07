@@ -90,7 +90,7 @@ export class Game {
     const spots = findCurbSpots(grid, this.graph, ridesTuning.dropCurbOffset);
     this.rides = new RideSystem(this.graph, spots, ridesTuning, footTuning, Math.random, progress.wallet);
     this.garage = new Garage(progress.garage, ridesTuning, shopTuning);
-    this.traffic = new Traffic(grid, trafficTuning);
+    this.traffic = new Traffic(grid, trafficTuning, carTuning);
     applyUpgrades(carTuning, progress.garage.levels, this.carTuning);
     this.objectives = new ObjectiveRunner(this, timing);
     this.spawn();
