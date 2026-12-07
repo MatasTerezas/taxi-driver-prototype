@@ -6,6 +6,7 @@ import { TILE_RULES, TILE_SIZE, TOWN_MAP } from '../config/town';
 import type { InputState } from '../input/input';
 import { TileCollisionWorld } from '../world/collision';
 import { TownGrid } from '../world/townGrid';
+import { competentSec } from './floor';
 import { Game } from './game';
 
 /**
@@ -44,6 +45,7 @@ interface Style {
 }
 
 const FAST: Style = { level: -1, stick: 1, hesitate: 0 };
+const HUMAN: Style = { level: -1, stick: 0.6, hesitate: 0.8 };
 const SLOW: Style = { level: 0, stick: 0.7, hesitate: 1.5 };
 
 /** A plain autopilot: road routes by BFS, steering at a point two tiles ahead, stopping in zones. */
@@ -172,11 +174,12 @@ class Bot {
     }
     // Ease off for the last metres before a stop, as a player would.
     inp.magnitude = stopR > 0 && near < 14 ? Math.min(this.s.stick, 0.45) : corner && c.speed > 12 && this.s.cornerEase !== false ? Math.min(this.s.stick, 0.55) : this.s.stick;
-    // A traffic car ahead in the cab's path: slow down behind it, as a player does (never ram it).
+    // A traffic car ahead in the cab's path, going its way: slow down behind it, as a player does.
     const fx = Math.sin(c.yaw);
     const fz = Math.cos(c.yaw);
     for (const q of g.traffic.cars) {
-      if (!q.active) continue;
+      // Cars going the other way pass in their own lane (traffic.test.ts): only follow those going this way.
+      if (!q.active || Math.sin(q.yaw) * fx + Math.cos(q.yaw) * fz < 0.5) continue;
       const along = (q.x - c.x) * fx + (q.z - c.z) * fz;
       if (along > 0 && along < 16 && Math.abs((q.x - c.x) * fz - (q.z - c.z) * fx) < 2.6) inp.magnitude = Math.min(inp.magnitude, along < 7 ? 0 : 0.3);
     }
@@ -206,7 +209,7 @@ class Bot {
 
 interface RunResult {
   id: string;
-  style: string;
+  profile: string;
   active: number;
   graceful: boolean;
   assist: boolean;
@@ -214,15 +217,17 @@ interface RunResult {
   earned: number;
 }
 
-function play(id: string, style: Style, seed: number): RunResult {
+function play(id: string, profile: Profile, seed: number): RunResult {
   vi.spyOn(Math, 'random').mockImplementation(mulberry32(seed));
   const grid = new TownGrid(TOWN_MAP, TILE_RULES, TILE_SIZE);
   const g = new Game(grid, new TileCollisionWorld(grid));
-  const data = OBJECTIVES.find((o) => o.id === id);
+  const index = OBJECTIVES.findIndex((o) => o.id === id);
+  const data = OBJECTIVES[index];
+  const style = profile.style;
+  // Levels: the tier cap (the most the shop sells here), or Lv0 for the slow profile.
   for (const u of UPGRADE_IDS) g.garage.state.levels[u] = style.level >= 0 ? style.level : (data?.maxLevels[u] ?? 0);
   // Money a player brings to O7's shop (enough for one thing, not everything).
   g.rides.wallet.money = 60;
-  const index = OBJECTIVES.findIndex((o) => o.id === id);
   const r = g.objectives;
   r.start(index);
   g.mode = 'drive';
@@ -239,7 +244,7 @@ function play(id: string, style: Style, seed: number): RunResult {
   const row = r.log.run.rows.find((x) => x.id === id);
   return {
     id,
-    style: style === FAST ? 'fast' : 'slow',
+    profile: profile.name,
     active: row?.end !== null ? (row?.active ?? -1) : -1,
     graceful: row?.graceful ?? false,
     assist: row?.assist ?? false,
@@ -248,6 +253,21 @@ function play(id: string, style: Style, seed: number): RunResult {
   };
 }
 
+interface Profile {
+  name: 'fast' | 'human' | 'slow';
+  style: Style;
+}
+
+/**
+ * Three players (phase 7): `fast` = the perfect run at the tier cap; `human` = a typical player at the tier
+ * cap (60% stick, ~0.8 s to get going after every stop and in the shop); `slow` = a cautious first-timer at Lv0.
+ */
+const PROFILES: readonly Profile[] = [
+  { name: 'fast', style: FAST },
+  { name: 'human', style: HUMAN },
+  { name: 'slow', style: SLOW },
+];
+const SEEDS = [1234, 5678, 9012];
 const RIDE_OBJECTIVES = ['O1', 'O4', 'O5', 'O6', 'O7', 'O8', 'O9', 'O10'];
 const results: RunResult[] = [];
 
@@ -255,35 +275,55 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('bot runs (R4): fastest and slow play per ride objective land in 30–90 s and always end', () => {
+describe('bot runs (R4, phase 7): fast, human and slow play per ride objective, 3 seeds each', () => {
   for (const id of RIDE_OBJECTIVES) {
-    for (const style of [FAST, SLOW]) {
-      const name = style === FAST ? 'fast' : 'slow';
-      it(`${id} ${name}`, () => {
-        const res = play(id, style, 1234 + RIDE_OBJECTIVES.indexOf(id) * 17 + (style === FAST ? 0 : 7));
-        results.push(res);
-        // Ends (a stuck run would never finish its row).
-        expect(res.active, `${id} ${name} never ended`).toBeGreaterThan(0);
-        expect(res.active).toBeLessThanOrEqual(objectiveTiming.endSec + 1);
-        expect(res.active).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
-        // The fastest run finishes by itself; only O8 runs to its clock.
-        if (style === FAST && id !== 'O8') expect(res.graceful, `${id} fast needed the 90 s end`).toBe(false);
-        if (id === 'O8') expect(res.rides).toBeGreaterThan(0);
-      }, 30_000);
+    for (const profile of PROFILES) {
+      it(`${id} ${profile.name}`, () => {
+        for (const seed of SEEDS) {
+          const res = play(id, profile, seed + RIDE_OBJECTIVES.indexOf(id) * 17);
+          results.push(res);
+          const label = `${id} ${profile.name} seed ${seed}`;
+          // Ends by itself (a stuck run would never finish its row), never at the 90 s cap (O8: its buzzer).
+          expect(res.active, `${label} never ended`).toBeGreaterThan(0);
+          expect(res.active, label).toBeLessThanOrEqual(objectiveTiming.endSec + 1);
+          if (id === 'O8') expect(res.rides, label).toBeGreaterThan(0);
+          else expect(res.graceful, `${label} hit the 90 s end`).toBe(false);
+          // The floor: a competent player (1.3 × the perfect run) and every real profile take ≥ 30 s.
+          const t = profile.name === 'fast' ? competentSec(res.active, objectiveTiming) : res.active;
+          expect(t, label).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+        }
+      }, 60_000);
     }
   }
 
   it('report', () => {
-    const lines = results.map(
-      (x) => `${x.id.padEnd(4)} ${x.style}  ${x.active.toFixed(1).padStart(5)} s  rides ${x.rides}  $${x.earned}${x.assist ? '  assist' : ''}${x.graceful ? '  90s-end' : ''}`,
-    );
-    console.log(`bot runs (seeded):\n${lines.join('\n')}`);
-    expect(results.length).toBe(RIDE_OBJECTIVES.length * 2);
+    const lines: string[] = [];
+    let humanTotal = 0;
+    for (const id of RIDE_OBJECTIVES) {
+      const cells = PROFILES.map((p) => {
+        const runs = results.filter((x) => x.id === id && x.profile === p.name);
+        const t = runs.map((x) => x.active);
+        const mean = t.reduce((a, b) => a + b, 0) / Math.max(1, t.length);
+        if (p.name === 'human') humanTotal += mean;
+        const flags = runs.some((x) => x.assist) ? '*' : ' ';
+        return `${p.name} ${mean.toFixed(1).padStart(5)} (${Math.min(...t).toFixed(0)}–${Math.max(...t).toFixed(0)})${flags}`;
+      });
+      // A real player from the fast run: ×1.25 matched the phone test on O1 (44.3 s), whose data is unchanged.
+      const fast = results.filter((x) => x.id === id && x.profile === 'fast').map((x) => x.active);
+      const player = (fast.reduce((a, b) => a + b, 0) / Math.max(1, fast.length)) * 1.25;
+      const data = OBJECTIVES.find((o) => o.id === id);
+      lines.push(`${id.padEnd(4)} ${cells.join('  ')}  player~${player.toFixed(0)} [${data?.rangeSec.join('–') ?? ''}]`);
+    }
+    console.log(`bot runs, mean (min–max) of ${SEEDS.length} seeds, * = an assist fired:\n${lines.join('\n')}\nhuman total, ride objectives: ${humanTotal.toFixed(0)} s`);
+    expect(results.length).toBe(RIDE_OBJECTIVES.length * PROFILES.length * SEEDS.length);
   });
 });
 
 describe('cake calibration (DESIGN §9 O6, phase 7): the real sim at the O6 tier, no easing off before corners', () => {
-  /** Cake slices lost on one O6 ride. */
+  /**
+   * Cake slices lost on one O6 ride, driving style only: traffic is off, because this bot has no eyes for a
+   * car turning across a crossing, and a real crash rightly costs a slice (traffic.test.ts covers fairness).
+   */
   function slicesLost(stick: number, seed: number): number {
     vi.spyOn(Math, 'random').mockImplementation(mulberry32(seed));
     const grid = new TownGrid(TOWN_MAP, TILE_RULES, TILE_SIZE);
@@ -291,6 +331,7 @@ describe('cake calibration (DESIGN §9 O6, phase 7): the real sim at the O6 tier
     const index = OBJECTIVES.findIndex((o) => o.id === 'O6');
     for (const u of UPGRADE_IDS) g.garage.state.levels[u] = OBJECTIVES[index]?.maxLevels[u] ?? 0;
     g.objectives.start(index);
+    g.traffic.target = 0;
     g.mode = 'drive';
     const bot = new Bot(g, { level: -1, stick, hesitate: 0.3, cornerEase: false });
     let lost = 0;
@@ -314,3 +355,4 @@ describe('cake calibration (DESIGN §9 O6, phase 7): the real sim at the O6 tier
     expect(reckless.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(seeds.length);
   });
 });
+
