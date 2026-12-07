@@ -33,6 +33,8 @@ export class ShopPanel {
   private readonly keysHint: HTMLElement;
   private readonly rows: Row[] = [];
   private readonly paintNewTag: HTMLElement;
+  private readonly paintLock: HTMLElement;
+  private readonly lockNote: HTMLElement;
   private readonly scratchA: CarTuning;
   private readonly scratchB: CarTuning;
   private shown = false;
@@ -72,7 +74,8 @@ export class ShopPanel {
     const name = div('shop-name');
     name.textContent = 'Paint ';
     this.paintNewTag = span('new-tag hidden', 'NEW!');
-    name.append(this.paintNewTag);
+    this.paintLock = span('shop-lock hidden', '\u{1F512} Soon');
+    name.append(this.paintNewTag, this.paintLock);
     const swatches = div('swatches');
     for (const p of PAINTS) {
       const sw = button('swatch', '');
@@ -86,6 +89,11 @@ export class ShopPanel {
     info.append(name, swatches);
     paintRow.append(icon, info);
     this.root.append(paintRow);
+
+    // Level tiers (DESIGN §7): one line says why a row is locked, instead of a word on every button.
+    this.lockNote = div('shop-lock-note hidden');
+    this.lockNote.textContent = '\u{1F512} More unlocks as you drive';
+    this.root.append(this.lockNote);
 
     this.keysHint = div('shop-keys hidden');
     this.keysHint.textContent = 'Tab select · Enter buy · Esc close';
@@ -167,19 +175,24 @@ export class ShopPanel {
     this.shownMoney = money;
     this.money.textContent = `$${money}`;
     const levels = this.garage.state.levels;
+    let locked = false;
+    let paintLocked = false;
     for (const row of this.rows) {
       const isNew = this.newItem === row.item;
       if (row.item.startsWith('paint:')) {
         const id = row.item.slice(6);
         const p = PAINTS.find((x) => x.id === id);
         const offer = this.garage.paintOffer(id, money);
+        paintLocked ||= offer === 'locked';
         row.el.className = `swatch ${offer}`;
-        row.el.textContent = offer === 'equipped' ? '✓' : offer === 'owned' ? '' : p ? `$${this.garage.paintPrice(p)}` : '';
+        row.el.textContent =
+          offer === 'equipped' ? '✓' : offer === 'owned' ? '' : offer === 'locked' ? '\u{1F512}' : offer === 'free' ? 'FREE' : p ? `$${this.garage.paintPrice(p)}` : '';
         continue;
       }
       const id = row.item as UpgradeId;
       const lv = levels[id];
       const offer = this.garage.upgradeOffer(id, money);
+      locked ||= offer === 'locked';
       const text = describeUpgrade(id, this.baseCar, levels, this.scratchA, this.scratchB);
       // Pips show progress out of 5 at a glance; the buy button says what the next one costs.
       if (row.level) row.level.textContent = PIPS_ON.slice(0, lv) + PIPS_OFF.slice(0, maxLevel(id) - lv) + (offer === 'max' ? ' MAX' : '');
@@ -188,9 +201,11 @@ export class ShopPanel {
       row.newTag.classList.toggle('hidden', !isNew);
       row.buy.className = `shop-buy ${offer}`;
       const price = this.garage.nextPrice(id);
-      row.buy.textContent = offer === 'max' ? 'MAX' : offer === 'free' ? 'FREE' : `$${price}`;
-      row.buy.disabled = offer === 'max';
+      row.buy.textContent = offer === 'max' ? 'MAX' : offer === 'locked' ? '\u{1F512}' : offer === 'free' ? 'FREE' : `$${price}`;
+      row.buy.disabled = offer === 'max' || offer === 'locked';
     }
+    this.paintLock.classList.toggle('hidden', !paintLocked);
+    this.lockNote.classList.toggle('hidden', !locked && !paintLocked);
     this.paintNewTag.classList.toggle('hidden', !(this.newItem?.startsWith('paint:') ?? false));
     this.paintFocus();
   }

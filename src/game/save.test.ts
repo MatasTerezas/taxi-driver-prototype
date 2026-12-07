@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { OBJECTIVES } from '../config/objectives';
+import { ridesTuning } from '../config/rides';
+import { shopTuning } from '../config/shop';
+import { upgradePrice } from './garage';
 import { assignProgress, clearProgress, loadProgress, newProgress, parseSave, SAVE_KEY, saveProgress, serialize, oldRefund, type StorageLike } from './save';
 
 function memory(): StorageLike & { data: Map<string, string> } {
@@ -35,6 +39,9 @@ describe('save / load (localStorage)', () => {
     p.garage.paintsOwned.push('mint');
     p.garage.paint = 'mint';
     p.garage.coupons = 1;
+    p.garage.freePaints = 1;
+    // Past the last objective (free roam), so no tier cap applies.
+    p.objective = OBJECTIVES.length;
     expect(saveProgress(s, p)).toBe(true);
     expect(loadProgress(s)).toEqual(p);
   });
@@ -64,6 +71,7 @@ describe('save / load (localStorage)', () => {
       paint: 'gold',
       paintsOwned: ['gold', 'sky', 7],
       coupons: 1e9,
+      objective: OBJECTIVES.length,
     });
     expect(p.wallet.money).toBe(0);
     expect(p.wallet.ridesDone).toBe(0);
@@ -85,7 +93,7 @@ describe('save / load (localStorage)', () => {
     assignProgress(live, newProgress());
     expect(wallet.money).toBe(0);
     expect(live.garage.levels.engine).toBe(0);
-    expect(JSON.parse(serialize(live))).toMatchObject({ v: 3, money: 0 });
+    expect(JSON.parse(serialize(live))).toMatchObject({ v: 4, money: 0 });
   });
 
   it('migrates a phase-3 (v1) save: keeps money, rides, paints and coupons, refunds old upgrades, levels at 0', () => {
@@ -102,7 +110,7 @@ describe('save / load (localStorage)', () => {
     expect(p.garage.paint).toBe('mint');
     expect(p.garage.paintsOwned).toEqual(['classic', 'mint']);
     expect(p.garage.coupons).toBe(1);
-    // Saving writes v3, and loading that is stable (no second refund).
+    // Saving writes v4, and loading that is stable (no second refund).
     saveProgress(s, p);
     expect(loadProgress(s)).toEqual(p);
   });
@@ -119,8 +127,25 @@ describe('save / load (localStorage)', () => {
     expect(p.garage.levels).toEqual({ engine: 0, turbo: 0, tires: 0 });
     expect(p.garage.paint).toBe('sky');
     saveProgress(s, p);
-    expect(JSON.parse(s.data.get(SAVE_KEY) ?? '{}')).toMatchObject({ v: 3 });
+    expect(JSON.parse(s.data.get(SAVE_KEY) ?? '{}')).toMatchObject({ v: 4 });
     expect(loadProgress(s)).toEqual(p);
+  });
+
+  it('migrates a v3 save to the level tiers (phase 7): levels above the saved objective’s cap are refunded at today’s prices', () => {
+    const o5 = OBJECTIVES.findIndex((o) => o.id === 'O5');
+    const cap = OBJECTIVES[o5]?.maxLevels.engine ?? 0;
+    const p = parseSave({ v: 3, money: 7, levels: { engine: 5, turbo: cap, tires: 0 }, objective: o5, paint: 'classic', paintsOwned: ['classic'] });
+    let refund = 0;
+    for (let l = cap + 1; l <= 5; l++) refund += upgradePrice('engine', l, ridesTuning, shopTuning);
+    expect(p.garage.levels).toEqual({ engine: cap, turbo: cap, tires: 0 });
+    expect(p.wallet.money).toBe(7 + refund);
+    // Before O3 the garage is closed: nothing may stay bought.
+    const early = parseSave({ v: 3, money: 0, levels: { engine: 1, turbo: 0, tires: 2 }, objective: 1 });
+    expect(early.garage.levels).toEqual({ engine: 0, turbo: 0, tires: 0 });
+    expect(early.wallet.money).toBe(upgradePrice('engine', 1, ridesTuning, shopTuning) + upgradePrice('tires', 1, ridesTuning, shopTuning) + upgradePrice('tires', 2, ridesTuning, shopTuning));
+    // Free roam keeps everything; the migrated save is stable on the next load.
+    expect(parseSave({ v: 3, levels: { engine: 5, turbo: 5, tires: 5 }, objective: OBJECTIVES.length }).garage.levels).toEqual({ engine: 5, turbo: 5, tires: 5 });
+    expect(parseSave(JSON.parse(serialize(p)))).toEqual(p);
   });
 
   it('clamps a tampered old refund to that version’s max level', () => {

@@ -1,5 +1,7 @@
-import { DEFAULT_PAINT, PAINTS, UPGRADE_IDS } from '../config/shop';
-import { maxLevel, newGarageState, type GarageState } from './garage';
+import { OBJECTIVES } from '../config/objectives';
+import { ridesTuning } from '../config/rides';
+import { DEFAULT_PAINT, PAINTS, shopTuning, UPGRADE_IDS } from '../config/shop';
+import { maxLevel, newGarageState, upgradePrice, type GarageState } from './garage';
 import type { Wallet } from './rides';
 
 /** Minimal storage interface, so tests can pass a fake and the game survives a blocked localStorage. */
@@ -22,7 +24,7 @@ export interface Progress {
 }
 
 interface SaveData {
-  v: 3;
+  v: 4;
   money: number;
   ridesDone: number;
   levels: Record<string, number>;
@@ -33,6 +35,8 @@ interface SaveData {
   /** Lifetime totals for the end-of-shift summary (phase 6; older saves read as 0). */
   earned?: number;
   tips?: number;
+  /** O7's free colour (phase 7; older saves read as 0). */
+  freePaints?: number;
 }
 
 /** Highest objective index a save may hold (all built objectives done). */
@@ -70,6 +74,23 @@ function count(v: unknown, max = Number.MAX_SAFE_INTEGER): number {
 }
 
 /**
+ * Level tiers (DESIGN §7, phase 7): a save from before them (v3) may hold levels above the cap of the
+ * objective it resumes at. Those levels are refunded at today's prices and removed, so the objective plays
+ * with the cab its routes are sized for. Also applied to v4 saves (tampered or hand-edited).
+ */
+function clampToTier(p: Progress): void {
+  const o = OBJECTIVES[p.objective];
+  if (!o) return;
+  for (const id of UPGRADE_IDS) {
+    const cap = o.garage === 'closed' ? 0 : o.maxLevels[id];
+    while (p.garage.levels[id] > cap) {
+      p.wallet.money += Math.max(0, upgradePrice(id, p.garage.levels[id], ridesTuning, shopTuning));
+      p.garage.levels[id]--;
+    }
+  }
+}
+
+/**
  * Reads a save defensively: unknown fields are ignored, numbers are clamped, unknown colours dropped.
  * Anything unusable falls back to a fresh start, never a crash (DESIGN §10).
  */
@@ -77,7 +98,7 @@ export function parseSave(raw: unknown): Progress {
   const p = newProgress();
   if (!raw || typeof raw !== 'object') return p;
   const d = raw as Partial<Omit<SaveData, 'v'>> & { v?: unknown };
-  if (d.v !== 1 && d.v !== 2 && d.v !== 3) return p;
+  if (d.v !== 1 && d.v !== 2 && d.v !== 3 && d.v !== 4) return p;
   p.wallet.money = count(d.money);
   p.wallet.ridesDone = count(d.ridesDone);
   p.wallet.earned = count(d.earned);
@@ -93,13 +114,15 @@ export function parseSave(raw: unknown): Progress {
   p.garage.paintsOwned = [...new Set([DEFAULT_PAINT, ...owned])];
   p.garage.paint = typeof d.paint === 'string' && p.garage.paintsOwned.includes(d.paint) ? d.paint : DEFAULT_PAINT;
   p.garage.coupons = count(d.coupons, 9);
+  p.garage.freePaints = count(d.freePaints, 9);
   p.objective = count(d.objective, MAX_OBJECTIVE);
+  clampToTier(p);
   return p;
 }
 
 export function serialize(p: Progress): string {
   const data: SaveData = {
-    v: 3,
+    v: 4,
     money: p.wallet.money,
     ridesDone: p.wallet.ridesDone,
     levels: { ...p.garage.levels },
@@ -109,6 +132,7 @@ export function serialize(p: Progress): string {
     objective: p.objective,
     earned: p.wallet.earned,
     tips: p.wallet.tips,
+    freePaints: p.garage.freePaints,
   };
   return JSON.stringify(data);
 }
@@ -163,5 +187,6 @@ export function assignProgress(target: Progress, from: Progress): void {
   target.garage.paintsOwned.length = 0;
   target.garage.paintsOwned.push(...from.garage.paintsOwned);
   target.garage.coupons = from.garage.coupons;
+  target.garage.freePaints = from.garage.freePaints;
   target.objective = from.objective;
 }

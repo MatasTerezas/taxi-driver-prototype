@@ -1,5 +1,5 @@
 import type { CarTuning } from '../config/car';
-import type { RideRule } from '../config/objectives';
+import type { ObjectiveTiming, RideRule } from '../config/objectives';
 import type { RidesTuning } from '../config/rides';
 
 /**
@@ -24,6 +24,14 @@ export interface FloorTuning {
  */
 export function driveLegSec(steps: number, t: CarTuning, tile: number, standingStart: boolean): number {
   return Math.max(0, steps * tile - tile) / t.maxSpeed + (standingStart ? t.accelTau : 0);
+}
+
+/**
+ * A competent player's time for a run whose perfect time is `fastestSec` (DESIGN §9 v1.2, phase 7): the floor
+ * is checked against this, not against the perfect run, so objectives are sized for real players.
+ */
+export function competentSec(fastestSec: number, t: Pick<ObjectiveTiming, 'competentFactor'>): number {
+  return fastestSec * t.competentFactor;
 }
 
 /** Seconds a passenger needs to be picked up: the stop confirm, then the shortest boarding walk. */

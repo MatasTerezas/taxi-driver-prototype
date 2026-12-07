@@ -19,6 +19,7 @@ import { ridesTuning } from '../config/rides';
 import { UPGRADE_IDS } from '../config/shop';
 import type { InputState } from '../input/input';
 import type { Game } from './game';
+import { setFullAccess, type GarageAccess } from './garage';
 import { TimingLog } from './timingLog';
 
 /** World-space things the HUD points at (edge arrows) and the views mark. */
@@ -69,6 +70,8 @@ export interface ObjectiveEvents {
   confetti: boolean;
   /** The buzzer sounded (O8). */
   buzzer: boolean;
+  /** New things on sale at the garage (DESIGN §7 tiers): shown after the start toast. */
+  unlock: string | null;
 }
 
 const NEUTRAL_INPUT: InputState = { dirX: 0, dirZ: -1, magnitude: 0, brake: false, exit: false };
@@ -131,6 +134,7 @@ export class ObjectiveRunner {
     gate: false,
     confetti: false,
     buzzer: false,
+    unlock: null,
   };
   /** O8: the tip multiplier now (1 = no streak), and seconds left on the clock (-1 when no clock runs). */
   streak = 1;
@@ -283,7 +287,7 @@ export class ObjectiveRunner {
   consumeEvents(): void {
     const e = this.events;
     e.started = e.completed = e.unlocked = e.nudge = e.assist = e.teleport = e.gate = e.confetti = e.buzzer = false;
-    e.toast = e.pop = null;
+    e.toast = e.pop = e.unlock = null;
     e.card = null;
     e.paid = 0;
   }
@@ -374,6 +378,7 @@ export class ObjectiveRunner {
     const plan = g.rides.plan;
     // Traffic from O6 on (DESIGN §9); free roam keeps the last objective's.
     g.traffic.target = d ? (d.traffic ?? 0) : (OBJECTIVES[OBJECTIVES.length - 1]?.traffic ?? 0);
+    this.setGarageAccess(d);
     if (!d) {
       g.rides.resetPlan();
       this.glide = -1;
@@ -456,8 +461,11 @@ export class ObjectiveRunner {
     this.glide = s?.kind === 'glide' ? 0 : -1;
     this.wantsGarage = s?.kind === 'buy';
     if (s?.kind === 'buy' && s.coupon && g.garage.state.coupons === 0) g.garage.grantCoupon();
-    // O7 is a choice, never a dead end: with nothing affordable, the garage offers a free level.
-    if (s?.kind === 'buy' && s.couponIfBroke && g.garage.state.coupons === 0 && !this.canAffordAnything()) g.garage.grantCoupon();
+    // O7 is never a dead end: a player who can't afford a colour gets the next one free.
+    if (s?.kind === 'buy' && s.item === 'paint' && s.freeIfBroke && g.garage.state.freePaints === 0) {
+      const price = g.garage.cheapestPaint();
+      if (price > g.rides.wallet.money) g.garage.grantFreePaint();
+    }
     if (s?.kind === 'card') this.events.card = s.lines;
     this.refreshHint();
     this.refreshMarkers();
@@ -500,8 +508,32 @@ export class ObjectiveRunner {
     this.doneName = this.data?.id === 'intro' ? '' : (this.data?.name ?? '');
     this.events.completed = true;
     this.game.progress.objective = this.index + 1;
+    const a = this.game.garage.access;
+    const wasOpen = a.open;
+    const wasPaint = a.paint;
+    const wasCap = this.capSum();
     this.begin(this.index + 1);
     if (!this.data) this.events.card = this.endCard;
+    this.events.unlock = unlockText(wasOpen, wasPaint, wasCap, a, this.capSum(), this.data === null);
+  }
+
+  /** The garage sells what the objective allows (DESIGN §7 tiers); free roam opens everything. */
+  private setGarageAccess(d: ObjectiveData | null): void {
+    const a = this.game.garage.access;
+    if (!d) {
+      setFullAccess(a);
+      return;
+    }
+    a.open = d.garage !== 'closed';
+    a.paint = d.garage === 'all';
+    for (const id of UPGRADE_IDS) a.caps[id] = d.maxLevels[id];
+  }
+
+  private capSum(): number {
+    const a = this.game.garage.access;
+    let n = 0;
+    for (const id of UPGRADE_IDS) n += a.open ? a.caps[id] : 0;
+    return n;
   }
 
   /** O8 streak and the countdown; rides delivered since the last step. */
@@ -516,13 +548,6 @@ export class ObjectiveRunner {
     this.streak = r.lastOnTime ? Math.min(rush.streakMax, this.streak + rush.streakStep) : 1;
     r.plan.tipMult = this.streak;
     if (this.streak > before) this.events.toast = `\u{1F525} Streak ×${this.streak}!`;
-  }
-
-  private canAffordAnything(): boolean {
-    const g = this.game.garage;
-    const money = this.game.rides.wallet.money;
-    for (const id of UPGRADE_IDS) if (g.upgradeOffer(id, money) === 'buy') return true;
-    return false;
   }
 
   // --- Steps ---
@@ -554,9 +579,9 @@ export class ObjectiveRunner {
       case 'gate':
         return driving && this.gatePass(s.record, s.beatFrac);
       case 'buy': {
-        if (this.levelSum() > this.levelsAtStep) return true;
+        if (s.item === 'upgrade') return this.levelSum() > this.levelsAtStep;
         const gs = g.garage.state;
-        return !!s.paint && (gs.paint !== this.paintAtStep || gs.paintsOwned.length > this.paintsAtStep);
+        return gs.paint !== this.paintAtStep || gs.paintsOwned.length > this.paintsAtStep;
       }
     }
     return false;
@@ -745,7 +770,8 @@ export class ObjectiveRunner {
         const buy = d.steps[buyIndex];
         if (buy?.kind === 'buy' && this.stepIndex <= buyIndex) {
           if (g.garage.state.coupons === 0) g.garage.grantCoupon();
-          g.buyUpgrade(buy.fallback);
+          // The fallback, or the first upgrade still on sale (an old save may already hold the fallback's level).
+          if (g.buyUpgrade(buy.fallback) !== 'bought') for (const id of UPGRADE_IDS) if (g.buyUpgrade(id) === 'bought') break;
           this.events.toast = 'Free upgrade installed!';
         } else {
           this.events.toast = 'Nice driving!';
@@ -852,4 +878,15 @@ export class ObjectiveRunner {
   placeZ(id: PlaceId): number {
     return this.tileZ(PLACES[id].row);
   }
+}
+
+/** The toast for what a new objective put on sale at the garage (DESIGN §7 tiers), or null for nothing new. */
+export function unlockText(wasOpen: boolean, wasPaint: boolean, wasCaps: number, now: GarageAccess, caps: number, freeRoam: boolean): string | null {
+  if (!now.open) return null;
+  if (!wasOpen) return '\u{1F527} The garage is open!';
+  if (caps <= wasCaps) return now.paint && !wasPaint ? '\u{1F3A8} Paint unlocked!' : null;
+  if (freeRoam) return '\u{1F513} Upgrades up to Lv5!';
+  let top = 0;
+  for (const id of UPGRADE_IDS) top = Math.max(top, now.caps[id]);
+  return now.paint && !wasPaint ? `\u{1F513} Lv${top} upgrades + paint!` : `\u{1F513} Lv${top} upgrades unlocked!`;
 }

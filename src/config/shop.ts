@@ -22,6 +22,11 @@ export const shopTuning = {
    * panel (~75% down the screen at the 20 m driving width) and the paint and pulse are seen.
    */
   cameraShift: 12,
+  /**
+   * The share of the fare a typical ride keeps as a tip, for the price unit (`ridePayEstimate`). Fixed here
+   * so retuning a tip rule doesn't silently move every price.
+   */
+  typicalTipPct: 0.3,
 };
 
 export type ShopTuning = typeof shopTuning;
@@ -53,13 +58,13 @@ export const upgradeTuning = {
   tiresCurve: 1,
   /**
    * Price of Lv1 in typical rides (~$22 each); each next level costs `priceGrowth` times more.
-   * Phase 6 (user): 1.15 rides × 1.15 → $25 / 30 / 35 / 40 / 45 per upgrade. Maxing all three plus one
-   * paint ≈ 25 rides ($545); the ~12–13 objective rides plus objective bonuses and the O3 coupon buy most of
-   * the 15 levels, and the rest is free roam. Lv1 stays above what the intro pays (~$21), so O1 is driven
-   * at Lv0 (its floor test relies on it). Locked by the pacing tests in garage.test.ts / objectives.test.ts.
+   * Phase 7 (level tiers): 1 ride × 1.3 → $20 / 30 / 35 / 50 / 65 per upgrade. Levels unlock in tiers as
+   * the objectives go on (`garage` + `maxLevels` in src/config/objectives.ts), so the cheap low levels are
+   * what the objectives can buy (each tier is bought before the next one opens), and the dearer Lv4–Lv5 are
+   * the free-roam goal (several rides after the shift). Locked by the pacing test in garage.test.ts.
    */
-  priceLv1Rides: 1.15,
-  priceGrowth: 1.15,
+  priceLv1Rides: 1,
+  priceGrowth: 1.3,
 };
 
 export type UpgradeTuning = typeof upgradeTuning;
@@ -127,10 +132,17 @@ export interface PaintData {
 /** Cab colours (DESIGN §7 cosmetics). Applied to the cab's single paint material slot (DESIGN §13). */
 export const PAINTS: readonly PaintData[] = [
   { id: 'classic', name: 'Taxi Yellow', color: palette.cabBody, priceInRides: 0 },
-  { id: 'cherry', name: 'Cherry', color: 0xec5a64, priceInRides: 1 },
-  { id: 'mint', name: 'Mint', color: 0x5fd3a8, priceInRides: 1 },
-  { id: 'sky', name: 'Sky', color: 0x5aa9e6, priceInRides: 1 },
-  { id: 'grape', name: 'Grape', color: 0xa07ee6, priceInRides: 1 },
+  { id: 'cherry', name: 'Cherry', color: 0xec5a64, priceInRides: 0.9 },
+  { id: 'mint', name: 'Mint', color: 0x5fd3a8, priceInRides: 0.9 },
+  { id: 'sky', name: 'Sky', color: 0x5aa9e6, priceInRides: 0.9 },
+  { id: 'grape', name: 'Grape', color: 0xa07ee6, priceInRides: 0.9 },
 ];
 
 export const DEFAULT_PAINT = 'classic';
+
+/**
+ * What the garage sells during an objective (DESIGN §7 tiers, phase 7): `closed` before O3 (no shop, no goal
+ * pill, no garage arrow), `upgrades` from O3 (levels up to the objective's `maxLevels`), `all` from O7 (paint
+ * too). After the last objective everything is open up to Lv5.
+ */
+export type GarageAccessLevel = 'closed' | 'upgrades' | 'all';

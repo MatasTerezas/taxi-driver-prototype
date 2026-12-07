@@ -233,40 +233,49 @@ describe('prices (DESIGN §7: escalate, scale from fares)', () => {
     expect(priceFromRides(0.01, ridesTuning, shopTuning)).toBe(shopTuning.priceRounding);
   });
 
-  it('pacing (phase 6): maxing everything plus one paint ≈ 24 typical rides; the objectives buy most levels', () => {
+  it('pacing (phase 7 tiers): $20 / 30 / 35 / 50 / 65; each tier is bought before the next opens; Lv4–Lv5 stay for free roam', () => {
     const ride = ridePayEstimate(ridesTuning);
     expect(ride).toBeGreaterThan(20);
     expect(ride).toBeLessThan(24);
-    const prices: number[] = [];
-    for (const id of UPGRADE_IDS) for (let l = 1; l <= UPGRADE_MAX_LEVEL; l++) prices.push(upgradePrice(id, l, ridesTuning, shopTuning));
-    const paint = PAINTS[1];
-    if (!paint) throw new Error('paint data');
-    const all = prices.reduce((s, p) => s + p, 0) + garage().g.paintPrice(paint);
-    expect(all / ride).toBeGreaterThanOrEqual(23);
-    expect(all / ride).toBeLessThanOrEqual(25.5);
-    // Every level still costs more than the one before it (levels stay meaningful, prices still rise).
     for (const id of UPGRADE_IDS) {
-      for (let l = 2; l <= UPGRADE_MAX_LEVEL; l++) {
-        expect(upgradePrice(id, l, ridesTuning, shopTuning)).toBeGreaterThan(upgradePrice(id, l - 1, ridesTuning, shopTuning));
-      }
+      expect([1, 2, 3, 4, 5].map((l) => upgradePrice(id, l, ridesTuning, shopTuning))).toEqual([20, 30, 35, 50, 65]);
     }
-    // Objective income from the objective data (typical play, below), spent cheapest levels first (every
-    // upgrade shares one rising curve, so this respects level order), plus the O3 coupon's free level.
-    const { income, rides } = typicalObjectiveIncome();
+    // A player who buys every level as soon as its tier opens (cheapest first, the O3 coupon on the first),
+    // and a colour when paint opens, with typical objective income (below).
+    const { perObjective, rides } = typicalObjectiveIncome();
     expect(rides).toBeGreaterThanOrEqual(11);
     expect(rides).toBeLessThanOrEqual(15);
-    prices.sort((a, b) => a - b);
-    let spent = 0;
-    let bought = 1;
-    for (const p of prices.slice(1)) {
-      if (spent + p > income) break;
-      spent += p;
-      bought++;
-    }
-    // "Most of the levels" (user, phase 6), with one or two left to earn in free roam. Objective rides are
-    // long (their 30 s floors), so they pay more than the average ride the prices are set in.
-    expect(bought).toBeGreaterThanOrEqual(11);
-    expect(bought).toBeLessThanOrEqual(14);
+    const { g, w } = garage(0);
+    const behind: string[] = [];
+    let painted = false;
+    OBJECTIVES.forEach((o, i) => {
+      // The tier before this objective's must be complete when it starts ("affordable at each stage").
+      const prev = OBJECTIVES[i - 1];
+      if (prev && o.maxLevels.engine > prev.maxLevels.engine) {
+        for (const id of UPGRADE_IDS) if (g.level(id) < prev.maxLevels[id]) behind.push(`${o.id}: ${id} Lv${g.level(id)} < ${prev.maxLevels[id]} with $${w.money}`);
+      }
+      g.access.open = o.garage !== 'closed';
+      g.access.paint = o.garage === 'all';
+      for (const id of UPGRADE_IDS) g.access.caps[id] = o.maxLevels[id];
+      if (o.steps.some((s) => s.kind === 'buy' && s.coupon)) g.grantCoupon();
+      w.money += perObjective[i] ?? 0;
+      for (let bought = true; bought; ) {
+        bought = false;
+        let cheapest: UpgradeId | null = null;
+        for (const id of UPGRADE_IDS) if (g.nextPrice(id) >= 0 && (cheapest === null || g.nextPrice(id) < g.nextPrice(cheapest))) cheapest = id;
+        if (cheapest && g.buyUpgrade(cheapest, w) === 'bought') bought = true;
+      }
+      if (!painted && g.access.paint) painted = g.choosePaint('mint', w) === 'bought';
+    });
+    expect(behind).toEqual([]);
+    expect(painted).toBe(true);
+    // Every level on sale during the objectives is bought by the end of O10 ...
+    const last = OBJECTIVES[OBJECTIVES.length - 1];
+    for (const id of UPGRADE_IDS) expect(g.level(id)).toBe(last?.maxLevels[id]);
+    // ... and Lv4–Lv5 of all three are a real free-roam goal (several typical rides after the shift).
+    let rest = 0;
+    for (const id of UPGRADE_IDS) for (let l = g.level(id) + 1; l <= UPGRADE_MAX_LEVEL; l++) rest += upgradePrice(id, l, ridesTuning, shopTuning);
+    expect((rest - w.money) / ride).toBeGreaterThan(5);
   });
 
   it('paint stays cheap (one typical ride)', () => {
@@ -369,17 +378,22 @@ describe('purchase rules', () => {
  * the tip rule's starting tip, coins, rewards and bonuses. O8 chains as many rides as fit in 90 s at the
  * typical pace (`cruiseSpeedFrac` of top speed) and earns its bonus share.
  */
-function typicalObjectiveIncome(): { income: number; rides: number } {
+function typicalObjectiveIncome(): { income: number; rides: number; perObjective: number[] } {
   const v = carTuning.maxSpeed;
   const cruise = ridesTuning.cruiseSpeedFrac;
-  let income = 0;
+  let total = 0;
   let rides = 0;
+  const perObjective: number[] = [];
   for (const o of OBJECTIVES) {
-    income += o.bonus ?? 0;
+    let income = o.bonus ?? 0;
     if (o.id === 'intro') income += INTRO_COINS.length * introCoinTuning.value;
     for (const s of o.steps) if (s.kind === 'reachOwner') income += s.reward;
     const r = o.ride;
-    if (!r) continue;
+    if (!r) {
+      perObjective.push(income);
+      total += income;
+      continue;
+    }
     const tipPct = TIP_RULES[r.tipRule].startPct;
     // The intro's fixed ride is ~110 m (objectives.test.ts).
     const meters = r.dest.kind === 'duration' ? r.dest.fastestSec * v * (1 + ridesTuning.routeSlack / 2) : 110;
@@ -393,6 +407,8 @@ function typicalObjectiveIncome(): { income: number; rides: number } {
     }
     income += n * pay;
     rides += n;
+    perObjective.push(income);
+    total += income;
   }
-  return { income, rides };
+  return { income: total, rides, perObjective };
 }

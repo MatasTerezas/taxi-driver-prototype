@@ -37,13 +37,19 @@ export class ObjectiveHud {
   private doneTime = 0;
   private doneName = '';
   private toastTime = 0;
+  private readonly queued: string[] = [];
   private freeRoamCard = 0;
   /** The free-roam card waits for the last pop (the test-drive gate) to be read. */
   private freeRoamDelay = 0;
 
   constructor(private readonly t: typeof objectiveViewTuning) {}
 
-  toast(text: string): void {
+  /** `after`: wait until the toast on screen has been read (an unlock after an objective's start toast). */
+  toast(text: string, after = false): void {
+    if (after && this.toastTime > 0) {
+      if (this.queued.length < 3) this.queued.push(text);
+      return;
+    }
     this.toastEl.textContent = text;
     this.toastEl.classList.remove('show', 'hidden');
     void this.toastEl.offsetWidth; // restart the CSS animation
@@ -121,7 +127,11 @@ export class ObjectiveHud {
     }
     if (this.toastTime > 0) {
       this.toastTime -= frameDt;
-      if (this.toastTime <= 0) this.toastEl.classList.add('hidden');
+      if (this.toastTime <= 0) {
+        this.toastEl.classList.add('hidden');
+        const next = this.queued.shift();
+        if (next) this.toast(next);
+      }
     }
 
     const kind = r.stepData?.kind;

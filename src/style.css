@@ -685,6 +685,33 @@ body {
   opacity: 0.55;
 }
 
+/* Level tiers (DESIGN §7): locked rows and colours read as "later", not as "too poor". */
+.shop-buy.locked {
+  background: #d9d4cb;
+  box-shadow: 0 4px 0 #bdb7ac;
+  color: #6b6558;
+}
+
+.swatch.locked {
+  opacity: 0.4;
+  font-size: 18px;
+}
+
+.shop-lock {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a8375;
+}
+
+.shop-lock-note {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  color: #8a8375;
+}
+
 .deny {
   animation: deny 0.3s ease-in-out;
 }

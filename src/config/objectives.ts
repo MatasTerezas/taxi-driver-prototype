@@ -1,5 +1,5 @@
 import type { TipRuleId } from './rides';
-import type { UpgradeId } from './shop';
+import type { GarageAccessLevel, UpgradeId } from './shop';
 
 /**
  * Intro and objectives as data (R4, DESIGN §8–9, §11). The runner in src/game/objectives.ts only knows the
@@ -15,8 +15,12 @@ export const objectiveTiming = {
   assistSec: 75,
   /** Graceful end: the objective completes on its own, never a fail. */
   endSec: 90,
-  /** Objectives with a floor must take at least this long on their fastest path (tested, not waited). */
+  /**
+   * Objectives with a floor must take a competent player at least this long (tested, not waited): the fastest
+   * possible run × `competentFactor`. Phase 7 (user): sized for a realistic good player, not the perfect bot.
+   */
   floorSec: 30,
+  competentFactor: 1.3,
   /** A step's hint pulses again after this long without progress or input (DESIGN §8 idle hints). */
   hintNudgeSec: 5,
   /** The "objective complete" tick shows this long before the next objective's title. */
@@ -39,12 +43,13 @@ export const PLACES = {
    */
   scarfOwner: { col: 4, row: 4 },
   /**
-   * O3 test-drive gate (was "speed trap"): across the east edge road, mid-block between the row-4 and row-7
-   * crossings, at the end of a 110 m straight north from the garage. Park → gate → garage → gate takes
-   * ≥ 30 s even with the best cab the money and the coupon can buy by then (objectives.test.ts, phase 6;
-   * it was at col 22, row 11, too close once a garage stop in O2 counts).
+   * O3 test-drive gate (was "speed trap"): on the street just east of the garage, mid-block between the row-1
+   * and row-4 crossings, at the end of a 135 m straight north from the garage, so the upgraded pass has room
+   * to show its speed. Phase 7: the garage opens at O3, so the first pass is at Lv0 and the second at Lv1 at
+   * most; park → gate → garage → gate is ~29 s flat out (~38 s for a competent player, objectives.test.ts).
+   * Was col 25, row 5.5 (~42 s flat out with the slower tiered cab).
    */
-  speedGate: { col: 25, row: 5.5 },
+  speedGate: { col: 16, row: 2.5 },
   /** O7 photographer: the kerb just east of the garage pad, so the showcase starts as the shop closes. */
   photographer: { col: 16.7, row: 17 },
 } as const;
@@ -153,10 +158,12 @@ export type StepData =
   /** O3: pass the speed gate. `record` stores the speed; `beatFrac` needs that fraction of top speed. */
   | { kind: 'gate'; record: boolean; beatFrac: number; hints: StepHints }
   /**
-   * Buy at the garage. O3: any upgrade level, `coupon` grants the free one when the step starts. O7: `paint`
-   * counts too, and `couponIfBroke` grants a free level only if nothing is affordable (never a dead end).
+   * Buy at the garage. O3 (`item: 'upgrade'`): any upgrade level; `coupon` grants the free one when the step
+   * starts, and `fallback` is the level its graceful end installs. O7 (`item: 'paint'`): a new colour (or
+   * switching to one already owned); `freeIfBroke` makes the next colour free when the player can't afford
+   * one, so the step is never a dead end.
    */
-  | { kind: 'buy'; coupon: boolean; couponIfBroke?: boolean; paint?: boolean; fallback: UpgradeId; hints: StepHints }
+  | { kind: 'buy'; item: 'upgrade' | 'paint'; coupon: boolean; freeIfBroke?: boolean; fallback: UpgradeId; hints: StepHints }
   /** A card that auto-advances (a tap skips). */
   | { kind: 'card'; seconds: number; lines: readonly string[] };
 
@@ -208,7 +215,12 @@ export interface ObjectiveData {
   /** Free-roam hailing passengers kept in town during the objective. */
   hailing: number;
   ride: RideRule | null;
-  /** Upgrade levels a player can have at most while doing it (floor and ride-length checks). */
+  /** What the garage sells while it runs (DESIGN §7 tiers): closed before O3, paint from O7. */
+  garage: GarageAccessLevel;
+  /**
+   * The level cap per upgrade while it runs (DESIGN §7 tiers, phase 7): the shop sells nothing above it, so
+   * this is also the best cab a player can have here (floor and ride-length checks). Caps never go down.
+   */
   maxLevels: Record<UpgradeId, number>;
   /** Shown once as a toast when the objective starts. */
   startToast: string | null;
@@ -226,7 +238,11 @@ export interface ObjectiveData {
 }
 
 const backToCab: Hint = { icon: '\u{1F695}', text: 'Back to the cab' };
+/** Level tiers (DESIGN §7, phase 7): Lv1 from O3, Lv2 from O5, Lv3 (and paint) from O7, Lv4–Lv5 in free roam. */
 const LV0 = { engine: 0, turbo: 0, tires: 0 } as const;
+const LV1 = { engine: 1, turbo: 1, tires: 1 } as const;
+const LV2 = { engine: 2, turbo: 2, tires: 2 } as const;
+const LV3 = { engine: 3, turbo: 3, tires: 3 } as const;
 
 /** The sequence: intro, then O1–O10 (DESIGN §8–9). After the last one the town is free roam. */
 export const OBJECTIVES: readonly ObjectiveData[] = [
@@ -244,6 +260,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: false,
     hailing: 0,
     ride: { passenger: 'regular', tipRule: 'regular', spawnAt: 'introPassenger', spawnMin: 0, spawnMax: 0, dest: { kind: 'place', place: 'introDest' } },
+    garage: 'closed',
     maxLevels: LV0,
     startToast: null,
     steps: [
@@ -289,7 +306,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       // No checkpoints in the first open ride; it ends in the harbour quarter, across town from the park.
       dest: { kind: 'duration', fastestSec: 20, direct: true, farFromParkMeters: 330 },
     },
-    // The intro pays ~$21 and Lv1 costs $25 (objectives.test.ts locks it): O1 is driven at Lv0.
+    // The garage opens at O3 (phase 7): O1 is driven at Lv0.
+    garage: 'closed',
     maxLevels: LV0,
     startToast: null,
     steps: [
@@ -316,8 +334,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 0,
     ride: null,
-    // O1's fare lands as O2 starts (≤ ~$57 in all): a garage stop on the way could buy Engine Lv2.
-    maxLevels: { engine: 2, turbo: 2, tires: 2 },
+    garage: 'closed',
+    maxLevels: LV0,
     startToast: '\u{1F9E3} A scarf was left behind!',
     steps: [
       {
@@ -347,13 +365,14 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 0,
     ride: null,
-    // ≤ ~$72 by now plus the coupon's free level: Lv3 of any one upgrade at most (objectives.test.ts).
-    maxLevels: { engine: 3, turbo: 3, tires: 3 },
+    // The garage opens: the coupon's free level, and the money buys the other Lv1s.
+    garage: 'upgrades',
+    maxLevels: LV1,
     // "Speed trap" read like police and a fine to a casual audience (phase 6): it's a friendly test drive.
     startToast: '\u{1F3C1} Time for a test drive!',
     steps: [
       { kind: 'gate', record: true, beatFrac: 0, hints: { drive: { icon: '\u{1F3C1}', text: 'Through the test gate' }, foot: backToCab } },
-      { kind: 'buy', coupon: true, fallback: 'engine', hints: { drive: { icon: '\u{1F381}', text: 'Free upgrade!' }, foot: backToCab } },
+      { kind: 'buy', item: 'upgrade', coupon: true, fallback: 'engine', hints: { drive: { icon: '\u{1F381}', text: 'Free upgrade!' }, foot: backToCab } },
       { kind: 'gate', record: false, beatFrac: 0.8, hints: { drive: { icon: '\u{1F3C1}', text: 'Beat {best} km/h' }, foot: backToCab } },
     ],
   },
@@ -369,7 +388,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 2,
     ride: { passenger: 'hurry', tipRule: 'hurry', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 30 } },
-    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    garage: 'upgrades',
+    maxLevels: LV1,
     startToast: '\u{1F48D} Late for a wedding!',
     bonus: 5,
     steps: [
@@ -396,7 +416,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 2,
     ride: { passenger: 'thrill', tipRule: 'thrill', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 29 } },
-    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    garage: 'upgrades',
+    maxLevels: LV2,
     startToast: '\u{1F60E} A thrill seeker!',
     bonus: 5,
     steps: [
@@ -424,7 +445,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 2,
     ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26 } },
-    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    garage: 'upgrades',
+    maxLevels: LV2,
     startToast: '\u{1F382} Grandma has a cake!',
     bonus: 5,
     traffic: 6,
@@ -443,7 +465,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
   {
     id: 'O7',
     name: 'Make It Yours',
-    teaches: 'Spending choice (an upgrade or a paint), then a showcase drive to the seafront',
+    teaches: 'Self-expression: paint unlocks, repaint the cab, then a showcase drive to the seafront',
     targetSec: 40,
     rangeSec: [30, 50],
     assist: 'highlightShop',
@@ -460,17 +482,18 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       // A short drive to a photo spot on the seafront, grown so the whole objective takes ≥ 30 s flat out.
       dest: { kind: 'duration', fastestSec: 12, endNear: 'seafront', fillToSec: 31 },
     },
-    maxLevels: { engine: 5, turbo: 5, tires: 5 },
-    startToast: '\u{1F3A8} Make it yours!',
+    garage: 'all',
+    maxLevels: LV3,
+    startToast: '\u{1F3A8} Paint shop open!',
     traffic: 6,
     steps: [
       {
         kind: 'buy',
+        item: 'paint',
         coupon: false,
-        couponIfBroke: true,
-        paint: true,
+        freeIfBroke: true,
         fallback: 'engine',
-        hints: { drive: { icon: '\u{1F3A8}', text: 'Treat your cab' }, foot: backToCab },
+        hints: { drive: { icon: '\u{1F3A8}', text: 'Repaint your cab' }, foot: backToCab },
       },
       {
         kind: 'ride',
@@ -496,7 +519,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: false,
     hailing: 3,
     ride: { passenger: 'regular', tipRule: 'regular', pickupSec: [1.5, 4], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 7 } },
-    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    garage: 'all',
+    maxLevels: LV3,
     startToast: '⏰ Rush hour! 90 seconds',
     ridesMax: 8,
     rush: { goal: 100, bonusMax: 30, streakStep: 0.5, streakMax: 3 },
@@ -526,7 +550,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 2,
     ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [8, 14], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26, stops: 2 } },
-    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    garage: 'all',
+    maxLevels: LV3,
     startToast: '\u{1F46F} Two friends, two stops',
     bonus: 10,
     traffic: 6,
@@ -561,7 +586,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnMax: 0,
       dest: { kind: 'duration', fastestSec: 38, endNear: 'seafront' },
     },
-    maxLevels: { engine: 5, turbo: 5, tires: 5 },
+    garage: 'all',
+    maxLevels: LV3,
     startToast: '\u{1F3A9} The Big Fare!',
     bonus: 20,
     traffic: 6,

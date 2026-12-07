@@ -1,8 +1,9 @@
 import type { CarTuning } from '../config/car';
-import { DEFAULT_TIP_RULE, TIP_RULES, type RidesTuning } from '../config/rides';
+import type { RidesTuning } from '../config/rides';
 import {
   DEFAULT_PAINT,
   PAINTS,
+  shopTuning,
   UPGRADE_IDS,
   UPGRADE_MAX_LEVEL,
   UPGRADES,
@@ -23,20 +24,43 @@ export interface GarageState {
   paintsOwned: string[];
   /** Free upgrade coupons (O3 "grand opening" grants one; DESIGN §7 safety net). */
   coupons: number;
+  /** Free paints (O7 grants one to a player who can't afford a colour, so its goal is never a dead end). */
+  freePaints: number;
 }
 
 export function newGarageState(): GarageState {
-  return { levels: { engine: 0, turbo: 0, tires: 0 }, paint: DEFAULT_PAINT, paintsOwned: [DEFAULT_PAINT], coupons: 0 };
+  return { levels: { engine: 0, turbo: 0, tires: 0 }, paint: DEFAULT_PAINT, paintsOwned: [DEFAULT_PAINT], coupons: 0, freePaints: 0 };
 }
 
 export function maxLevel(_id: UpgradeId): number {
   return UPGRADE_MAX_LEVEL;
 }
 
-/** What one typical free-roam ride pays: the fare at mid ride length plus the default tip's start. */
-export function ridePayEstimate(r: RidesTuning): number {
+/**
+ * What the garage sells right now (DESIGN §7 tiers): the objective runner sets it at each objective start
+ * from its data (`garage`, `maxLevels`). Mutable, so setting it never allocates.
+ */
+export interface GarageAccess {
+  /** The shop opens at all (closed before O3). */
+  open: boolean;
+  /** Paints are on sale (from O7). */
+  paint: boolean;
+  /** Highest level each upgrade can be bought up to now. */
+  caps: Record<UpgradeId, number>;
+}
+
+/** Everything open up to Lv5: free roam, and the default for a garage with no objectives running. */
+export function setFullAccess(a: GarageAccess): GarageAccess {
+  a.open = true;
+  a.paint = true;
+  for (const id of UPGRADE_IDS) a.caps[id] = maxLevel(id);
+  return a;
+}
+
+/** What one typical free-roam ride pays: the fare at mid ride length plus a typical kept tip. */
+export function ridePayEstimate(r: RidesTuning, s: Pick<ShopTuning, 'typicalTipPct'> = shopTuning): number {
   const fare = computeFare((r.rideMinDistance + r.rideMaxDistance) / 2, r);
-  return fare * (1 + TIP_RULES[DEFAULT_TIP_RULE].startPct);
+  return fare * (1 + s.typicalTipPct);
 }
 
 /** Prices follow fares (DESIGN §7): "N rides" in dollars, rounded; never free unless N is 0. */
@@ -102,8 +126,9 @@ export function applyUpgrades(
   return out;
 }
 
-export type OfferState = 'buy' | 'free' | 'poor' | 'max' | 'owned' | 'equipped';
-export type BuyResult = 'bought' | 'equipped' | 'already' | 'max' | 'poor' | 'unknown';
+/** `locked`: not on sale yet (an upgrade at its tier cap, paint before O7, anything while the garage is closed). */
+export type OfferState = 'buy' | 'free' | 'poor' | 'max' | 'locked' | 'owned' | 'equipped';
+export type BuyResult = 'bought' | 'equipped' | 'already' | 'max' | 'locked' | 'poor' | 'unknown';
 
 /** Next affordable-goal summary for the HUD hint and the garage marker. Reused, never allocated per frame. */
 export interface UpgradeGoal {
@@ -118,6 +143,9 @@ export interface UpgradeGoal {
  * Purchase rules (DESIGN §7). Spending goes through the shared ride wallet. Pure: no DOM, no storage.
  */
 export class Garage {
+  /** What is on sale now (DESIGN §7 tiers); everything until an objective runner says otherwise. */
+  readonly access: GarageAccess = setFullAccess({ open: true, paint: true, caps: { engine: 0, turbo: 0, tires: 0 } });
+
   constructor(
     readonly state: GarageState,
     private readonly rides: RidesTuning,
@@ -128,42 +156,57 @@ export class Garage {
     return this.state.levels[id];
   }
 
-  /** Price of the next level, 0 with a coupon, -1 when maxed. */
-  nextPrice(id: UpgradeId): number {
-    const next = this.level(id) + 1;
-    if (next > maxLevel(id)) return -1;
-    return this.state.coupons > 0 ? 0 : upgradePrice(id, next, this.rides, this.shop);
+  /** The level an upgrade can be bought up to now (its tier cap, 0 while the garage is closed). */
+  cap(id: UpgradeId): number {
+    return this.access.open ? Math.min(maxLevel(id), this.access.caps[id]) : 0;
   }
 
-  /** Full price of the next level, ignoring coupons (for "FREE, was $60"); -1 when maxed. */
+  /** The next level is on sale (not maxed, not above the tier cap). */
+  private onSale(id: UpgradeId): boolean {
+    return this.level(id) < this.cap(id);
+  }
+
+  /** Price of the next level, 0 with a coupon, -1 when maxed or not on sale yet. */
+  nextPrice(id: UpgradeId): number {
+    if (!this.onSale(id)) return -1;
+    return this.state.coupons > 0 ? 0 : upgradePrice(id, this.level(id) + 1, this.rides, this.shop);
+  }
+
+  /** Full price of the next level, ignoring coupons and caps (for "FREE, was $60"); -1 when maxed. */
   listPrice(id: UpgradeId): number {
     const next = this.level(id) + 1;
     return next > maxLevel(id) ? -1 : upgradePrice(id, next, this.rides, this.shop);
   }
 
   upgradeOffer(id: UpgradeId, money: number): OfferState {
+    if (this.level(id) >= maxLevel(id)) return 'max';
+    if (!this.onSale(id)) return 'locked';
     const price = this.nextPrice(id);
-    if (price < 0) return 'max';
     if (price === 0) return 'free';
     return money >= price ? 'buy' : 'poor';
   }
 
+  /** What a colour costs now: 0 with a free paint (O7 safety net). */
   paintPrice(p: PaintData): number {
-    return priceFromRides(p.priceInRides, this.rides, this.shop);
+    return this.state.freePaints > 0 ? 0 : priceFromRides(p.priceInRides, this.rides, this.shop);
   }
 
   paintOffer(id: string, money: number): OfferState {
     const p = PAINTS.find((x) => x.id === id);
     if (!p) return 'poor';
     if (this.state.paint === id) return 'equipped';
+    if (!this.access.open || !this.access.paint) return 'locked';
     if (this.state.paintsOwned.includes(id)) return 'owned';
-    return money >= this.paintPrice(p) ? 'buy' : 'poor';
+    const price = this.paintPrice(p);
+    if (price === 0) return 'free';
+    return money >= price ? 'buy' : 'poor';
   }
 
   buyUpgrade(id: UpgradeId, wallet: Wallet): BuyResult {
     if (!(id in UPGRADES)) return 'unknown';
+    if (this.level(id) >= maxLevel(id)) return 'max';
+    if (!this.onSale(id)) return 'locked';
     const price = this.nextPrice(id);
-    if (price < 0) return 'max';
     if (wallet.money < price) return 'poor';
     if (price === 0) this.state.coupons--;
     wallet.money -= price;
@@ -176,9 +219,11 @@ export class Garage {
     const p = PAINTS.find((x) => x.id === id);
     if (!p) return 'unknown';
     if (this.state.paint === id) return 'already';
+    if (!this.access.open || !this.access.paint) return 'locked';
     if (!this.state.paintsOwned.includes(id)) {
       const price = this.paintPrice(p);
       if (wallet.money < price) return 'poor';
+      if (price === 0) this.state.freePaints--;
       wallet.money -= price;
       this.state.paintsOwned.push(id);
       this.state.paint = id;
@@ -191,6 +236,22 @@ export class Garage {
   /** Hook for O3's "grand opening" coupon (DESIGN §7): the next upgrade level is free. */
   grantCoupon(count = 1): void {
     this.state.coupons += count;
+  }
+
+  /** O7 safety net: the next new colour is free. */
+  grantFreePaint(): void {
+    this.state.freePaints++;
+  }
+
+  /** The cheapest colour not owned yet, $ (-1 if all are owned). */
+  cheapestPaint(): number {
+    let best = -1;
+    for (const p of PAINTS) {
+      if (this.state.paintsOwned.includes(p.id)) continue;
+      const price = this.paintPrice(p);
+      if (best < 0 || price < best) best = price;
+    }
+    return best;
   }
 
   paintColor(): number {

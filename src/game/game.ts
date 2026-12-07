@@ -29,6 +29,8 @@ export interface FrameEvents {
   boost: number;
   door: boolean;
   unstuck: boolean;
+  /** The cab stopped on the pad of the closed garage (before O3). */
+  garageClosed: boolean;
 }
 
 /**
@@ -57,7 +59,9 @@ export class Game {
   footTime = 0;
   /** 0–1 during the hop-in animation. */
   hopProgress = 0;
-  readonly events: FrameEvents = { bumpSpeed: 0, boost: 0, door: false, unstuck: false };
+  readonly events: FrameEvents = { bumpSpeed: 0, boost: 0, door: false, unstuck: false, garageClosed: false };
+  /** "Closed" was already said during this stop on the pad. */
+  private closedSaid = false;
 
   /** Door position, updated each step. */
   doorX = 0;
@@ -182,7 +186,15 @@ export class Game {
     this.rides.step(dt, this.car, this.mode === 'drive', this.signals);
     const c = this.car;
     const onPad = this.grid.rule(this.grid.colAt(c.x), this.grid.rowAt(c.z))?.kind === 'garagePad';
-    this.shop.update(onPad, this.mode === 'drive', c.speed, c.stoppedTime);
+    const open = this.garage.access.open;
+    this.shop.update(onPad && open, this.mode === 'drive', c.speed, c.stoppedTime);
+    // A closed garage (before O3) says so once per visit when the cab stops on its pad; nothing opens, so
+    // nothing can hold the player there (DESIGN §7 tiers, §10).
+    if (!onPad) this.closedSaid = false;
+    else if (!open && !this.closedSaid && this.mode === 'drive' && c.stoppedTime >= shopTuning.openDelay) {
+      this.closedSaid = true;
+      this.events.garageClosed = true;
+    }
     this.objectives.step(dt, input);
   }
 
@@ -200,6 +212,7 @@ export class Game {
     this.events.boost = 0;
     this.events.door = false;
     this.events.unstuck = false;
+    this.events.garageClosed = false;
   }
 
   /** Pause-menu / debug "Reset cab": nearest road tile, facing along the road (DESIGN §10). */

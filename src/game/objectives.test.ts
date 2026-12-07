@@ -10,10 +10,11 @@ import { TileCollisionWorld } from '../world/collision';
 import { UNREACHABLE } from '../world/roadGraph';
 import { TownGrid } from '../world/townGrid';
 import { Game } from './game';
-import { driveLegSec, rideFloorSec, type FloorTuning } from './floor';
-import { applyUpgrades, upgradePrice } from './garage';
-import { computeFare, tipMaxPct } from './tips';
+import { competentSec, driveLegSec, rideFloorSec, type FloorTuning } from './floor';
+import { applyUpgrades } from './garage';
 import type { ObjectiveRunner } from './objectives';
+
+const competent = (fastest: number): number => competentSec(fastest, objectiveTiming);
 
 const DT = 1 / 60;
 const IDLE: InputState = { dirX: 0, dirZ: -1, magnitude: 0, brake: false, exit: false };
@@ -53,8 +54,8 @@ function padTiles(g: Game): number[] {
 }
 
 function floorTuning(o: ObjectiveData): FloorTuning {
-  // The best handling the objective allows, plus a Turbo level on top for safety.
-  return { base: tuningAt(LV0), best: tuningAt({ ...o.maxLevels, turbo: Math.min(5, o.maxLevels.turbo + 1) }), rides: ridesTuning, tile: TILE_SIZE };
+  // The best handling the objective allows: its tier caps are enforced by the shop (phase 7).
+  return { base: tuningAt(LV0), best: tuningAt(o.maxLevels), rides: ridesTuning, tile: TILE_SIZE };
 }
 
 const LV0 = { engine: 0, turbo: 0, tires: 0 };
@@ -156,93 +157,80 @@ describe('objective data (R4, DESIGN §8–9)', () => {
   });
 });
 
-/**
- * Upper bound on what an objective can pay (DESIGN §7 pacing, §9 maxLevels): each ride at its longest
- * possible route (all slack and checkpoint rounding) at the fastest engine the objective allows, with the
- * largest tip its rule can reach, plus coins and rewards.
- */
-function incomeMax(g: Game, o: ObjectiveData): number {
-  let money = 0;
-  if (o.id === 'intro') money += INTRO_COINS.length * introCoinTuning.value;
-  for (const s of o.steps) if (s.kind === 'reachOwner') money += s.reward;
-  money += o.bonus ?? 0;
-  const ride = o.ride;
-  if (!ride) return money;
-  let meters = 0;
-  if (ride.dest.kind === 'place') {
-    const r = g.objectives;
-    const from = g.rides.spots[g.rides.nearestSpot(r.placeX(ride.spawnAt ?? 'introPassenger'), r.placeZ(ride.spawnAt ?? 'introPassenger'))];
-    const to = g.rides.spots[g.rides.nearestSpot(r.placeX(ride.dest.place), r.placeZ(ride.dest.place))];
-    meters = from && to ? g.graph.dist(from.roadIndex, to.roadIndex) * TILE_SIZE : 0;
-  } else {
-    const v = tuningAt({ ...LV0, engine: o.maxLevels.engine }).maxSpeed;
-    meters = (ride.dest.fastestSec * v + (ridesTuning.maxVia + 2) * TILE_SIZE) * (1 + ridesTuning.routeSlack);
-  }
-  const fare = computeFare(meters, ridesTuning);
-  return money + (fare + Math.ceil(fare * tipMaxPct(ride.tipRule))) * (o.ridesMax ?? 1);
-}
-
-/** Levels of one upgrade that `money` (plus coupons) buys, cheapest first: an upper bound per upgrade. */
-function affordable(g: Game, id: UpgradeId, money: number, coupons: number): number {
-  let lv = 0;
-  let left = money;
-  while (lv < UPGRADE_MAX_LEVEL) {
-    const price = coupons > 0 ? 0 : upgradePrice(id, lv + 1, ridesTuning, shopTuning);
-    if (coupons > 0) coupons--;
-    else if (price > left) break;
-    else left -= price;
-    lv++;
-  }
-  void g;
-  return lv;
-}
-
-/** Most money a player can hold when objective `id` starts (nothing spent). */
-function moneyBefore(g: Game, id: ObjectiveData['id']): number {
-  let money = 0;
-  for (const o of OBJECTIVES) {
-    if (o.id === id) return money;
-    money += incomeMax(g, o);
-  }
-  return money;
-}
-
-/** Handling of every level mix `money` and `coupons` can buy, cheapest levels first per upgrade. */
-function affordableTunings(money: number, coupons: number): (typeof carTuning)[] {
-  const out: (typeof carTuning)[] = [];
-  for (let e = 0; e <= UPGRADE_MAX_LEVEL; e++) {
-    for (let t = 0; t <= UPGRADE_MAX_LEVEL; t++) {
-      // A coupon pays for the dearest level in the mix (the best case for the player).
-      const prices: number[] = [];
-      for (let l = 1; l <= e; l++) prices.push(upgradePrice('engine', l, ridesTuning, shopTuning));
-      for (let l = 1; l <= t; l++) prices.push(upgradePrice('turbo', l, ridesTuning, shopTuning));
-      prices.sort((a, b) => b - a);
-      const total = prices.slice(coupons).reduce((s2, p) => s2 + p, 0);
-      if (total <= money) out.push(tuningAt({ engine: e, turbo: t, tires: 0 }));
-    }
-  }
-  return out;
-}
-
-describe('pacing vs levels (DESIGN §7, §9 maxLevels)', () => {
-  it('the intro cannot pay for Lv1, so O1 is driven at Lv0', () => {
-    const g = makeGame();
-    const intro = obj('intro');
-    for (const id of UPGRADE_IDS) expect(incomeMax(g, intro)).toBeLessThan(upgradePrice(id, 1, ridesTuning, shopTuning));
+describe('level tiers (DESIGN §7 phase 7: the garage opens at O3, levels unlock as objectives are done)', () => {
+  it('data: closed before O3, caps never go down, paint from O7; free roam sells Lv5', () => {
+    const o3 = OBJECTIVES.findIndex((o) => o.id === 'O3');
+    const o7 = OBJECTIVES.findIndex((o) => o.id === 'O7');
+    let prev = -1;
+    OBJECTIVES.forEach((o, i) => {
+      expect(o.garage === 'closed', o.id).toBe(i < o3);
+      expect(o.garage === 'all', o.id).toBe(i >= o7);
+      const caps = UPGRADE_IDS.map((id) => o.maxLevels[id]);
+      if (o.garage === 'closed') expect(caps.every((c) => c === 0), o.id).toBe(true);
+      expect(Math.min(...caps), o.id).toBeGreaterThanOrEqual(prev);
+      expect(Math.max(...caps)).toBeLessThan(UPGRADE_MAX_LEVEL);
+      prev = Math.max(...caps);
+    });
   });
 
-  it("every objective's maxLevels covers anything the money before it (and its coupon) could buy", () => {
+  it('runner: a closed garage says so and never opens; tiers cap the shop; paint waits for O7; free roam opens all', () => {
     const g = makeGame();
-    let money = 0;
-    let coupons = 0;
-    for (const o of OBJECTIVES) {
-      const own = o.steps.some((s) => s.kind === 'buy' && s.coupon) ? 1 : 0;
-      for (const id of UPGRADE_IDS) {
-        expect(o.maxLevels[id], `${o.id} ${id} with $${money.toFixed(0)}`).toBeGreaterThanOrEqual(affordable(g, id, money, coupons + own));
+    const r = g.objectives;
+    const pad = padTiles(g)[0] ?? -1;
+    const parkOnPad = (): boolean => {
+      g.car.teleport(g.grid.centerX(g.graph.colOf(pad)), g.grid.centerZ(g.graph.rowOf(pad)), 0);
+      let closed = false;
+      for (let i = 0; i < 30; i++) {
+        g.step(IDLE, DT);
+        closed ||= g.events.garageClosed;
+        g.consumeEvents();
       }
-      money += incomeMax(g, o);
-      coupons += own;
+      return closed;
+    };
+    g.rides.wallet.money = 1000;
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O1'));
+    g.mode = 'drive';
+    expect(parkOnPad()).toBe(true);
+    expect(g.shop.open).toBe(false);
+    expect(g.buyUpgrade('engine')).toBe('locked');
+    // Driving off and back says it again (once per visit, never a loop of toasts while parked).
+    expect(parkOnPad()).toBe(false);
+    g.car.teleport(g.grid.centerX(1), g.grid.centerZ(1), 0);
+    runFor(g, DT);
+    expect(parkOnPad()).toBe(true);
+
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O3'));
+    expect(parkOnPad()).toBe(false);
+    expect(g.shop.open).toBe(true);
+    expect(g.buyUpgrade('engine')).toBe('bought');
+    expect(g.buyUpgrade('engine')).toBe('locked');
+    expect(g.choosePaint('mint')).toBe('locked');
+
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O7'));
+    expect(g.choosePaint('mint')).toBe('bought');
+    for (let i = 0; i < 10; i++) g.buyUpgrade('turbo');
+    expect(g.garage.level('turbo')).toBe(obj('O7').maxLevels.turbo);
+
+    r.start(OBJECTIVES.length);
+    expect(g.buyUpgrade('turbo')).toBe('bought');
+  });
+
+  it('unlock toasts: the garage opening, each new tier, paint, and everything after the last objective', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    const seen: string[] = [];
+    r.start(0);
+    for (let i = 0; i < OBJECTIVES.length; i++) {
+      r.skip();
+      if (r.events.unlock) seen.push(`${r.current?.id ?? 'free'}: ${r.events.unlock}`);
+      r.consumeEvents();
     }
+    expect(seen).toEqual([
+      'O3: \u{1F527} The garage is open!',
+      'O5: \u{1F513} Lv2 upgrades unlocked!',
+      'O7: \u{1F513} Lv3 upgrades + paint!',
+      'free: \u{1F513} Upgrades up to Lv5!',
+    ]);
   });
 });
 
@@ -252,7 +240,7 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
     const o1 = obj('O1');
     const ride = o1.ride;
     if (!ride?.pickupSec || ride.dest.kind !== 'duration') throw new Error('O1 is a sized ride');
-    expect(rideFloorSec(ride, floorTuning(o1))).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+    expect(competent(rideFloorSec(ride, floorTuning(o1)))).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
     for (const engine of engineLevels(o1)) {
       const meters = planFor(g, o1, engine);
       const plan = g.rides.plan;
@@ -302,7 +290,7 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
         continue;
       }
       expect(o.floor, `${o.id} declares a floor`).toBe(true);
-      if (o.ride) expect(rideFloorSec(o.ride, floorTuning(o)), o.id).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+      if (o.ride) expect(competent(rideFloorSec(o.ride, floorTuning(o))), o.id).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
     }
   });
 
@@ -316,13 +304,10 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
     const minSteps = Math.ceil((dest?.kind === 'duration' ? (dest.farFromParkMeters ?? 0) : 0) / TILE_SIZE);
     const reach = o2.steps.find((s) => s.kind === 'reachOwner');
     const reachRadius = reach?.kind === 'reachOwner' ? reach.reachRadius : 0;
-    // O1's fare lands as O2 starts, so the cab leaves the drop-off at O1's levels; a garage stop on the way
-    // can buy up to O2's maxLevels (each upgrade at its cap, more than the money buys together).
-    const t0 = tuningAt(o1.maxLevels);
-    const tBest = affordableTunings(moneyBefore(g, 'O2'), 0);
+    // The garage is closed until O3 (phase 7 tiers): O2 is driven with O2's cab, nothing can be bought on the way.
+    const t0 = tuningAt(o2.maxLevels);
     const kerbs: number[] = [];
     for (let i = 0; i < g.graph.size; i++) if (r.parkSteps(i) === 0) kerbs.push(i);
-    const pads = padTiles(g);
     let floor = Infinity;
     let allowed = 0;
     for (const s of g.rides.spots) {
@@ -331,14 +316,7 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
       for (const k of kerbs) {
         const steps = g.graph.dist(s.roadIndex, k);
         if (steps === UNREACHABLE) continue;
-        let drive = driveLeg(steps, t0, true);
-        for (const pad of pads) {
-          const viaGarage =
-            driveLeg(g.graph.dist(s.roadIndex, pad), t0, true) +
-            shopTuning.openDelay +
-            Math.min(...tBest.map((t) => driveLeg(g.graph.dist(pad, k), t, true)));
-          drive = Math.min(drive, viaGarage);
-        }
+        const drive = driveLeg(steps, t0, true);
         const kx = g.grid.centerX(g.graph.colOf(k));
         const kz = g.grid.centerZ(g.graph.rowOf(k));
         // The cab can stop anywhere in the kerb tile; the driver steps out ~2 m beside it.
@@ -348,16 +326,15 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
       }
     }
     expect(allowed).toBeGreaterThan(3);
-    expect(floor).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+    expect(competent(floor)).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
   });
 
-  it('O3 First Upgrade: park → gate → garage → gate with the best cab the money (and the coupon) buys takes ≥ 30 s', () => {
+  it('O3 First Upgrade: park → gate → garage → gate, with the Lv0 cab and then the best Lv1 cab, takes ≥ 30 s', () => {
     const g = makeGame();
     const r = g.objectives;
-    const before = moneyBefore(g, 'O3');
-    // Before the coupon: whatever the money bought earlier (a garage stop in O2); after it, one more level.
-    const tStart = affordableTunings(before, 0);
-    const tUp = affordableTunings(before, 1);
+    // The garage opens at O3 (phase 7 tiers): Lv0 before the shop stop, at most O3's caps after it.
+    const tStart = [tuningAt(obj('O2').maxLevels)];
+    const tUp = [tuningAt(obj('O3').maxLevels)];
     const gate = g.graph.index(g.grid.colAt(r.gateX), g.grid.rowAt(r.gateZ));
     let toPark = Infinity;
     for (let i = 0; i < g.graph.size; i++) if (r.parkSteps(i) === 0) toPark = Math.min(toPark, g.graph.dist(gate, i));
@@ -366,9 +343,9 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
     const leg = (steps: number, ts: (typeof carTuning)[], standing: boolean): number =>
       Math.min(...ts.map((t) => driveLeg(steps, t, standing)));
     const floor = leg(toPark, tStart, true) + leg(toPad, tStart, false) + shopTuning.openDelay + leg(toPad, tUp, true);
-    expect(floor).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
-    // And not absurdly long for a first-timer (DESIGN §9 range 35–55 s).
-    expect(floor).toBeLessThan(36);
+    expect(competent(floor)).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+    // And not long for a first-timer (DESIGN §9 range 35–55 s; ~1.5× the perfect run in phase 6 phone timings).
+    expect(floor).toBeLessThan(32);
   });
 });
 
@@ -622,17 +599,21 @@ describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data s
     expect(r.log.run.rows.at(-1)?.active).toBeLessThanOrEqual(91);
   });
 
-  it('O7: a paint counts as the choice; the photographer then waits by the garage; broke players get a free level', () => {
+  it('O7: a new colour is the goal (an upgrade is not); the photographer then waits by the garage; broke players get a free colour', () => {
     const g = makeGame();
     const r = g.objectives;
     g.rides.wallet.money = 0;
     r.start(OBJECTIVES.findIndex((o) => o.id === 'O7'));
-    expect(g.garage.state.coupons).toBe(1);
+    expect(g.garage.state.freePaints).toBe(1);
+    expect(g.garage.state.coupons).toBe(0);
     expect(g.rides.hailingCount).toBe(0);
-    g.garage.state.coupons = 0;
+    g.garage.state.freePaints = 0;
     g.rides.wallet.money = 100;
+    expect(g.buyUpgrade('engine')).toBe('bought');
+    runFor(g, 0.1);
+    expect(r.stepData?.kind).toBe('buy');
     const paint = g.garage.state.paint;
-    const other = ['mint', 'coral', 'sky', 'lilac'].find((id) => g.choosePaint(id) === 'bought');
+    const other = ['mint', 'cherry', 'sky', 'grape'].find((id) => g.choosePaint(id) === 'bought');
     expect(other).toBeTruthy();
     expect(g.garage.state.paint).not.toBe(paint);
     runFor(g, 0.1);

@@ -159,7 +159,7 @@ function buy(item: ShopItem): void {
     }
     persist();
     shopPanel.refresh(wallet.money);
-  } else if (result === 'poor') {
+  } else if (result === 'poor' || result === 'locked') {
     audio.deny();
     shopPanel.deny(item);
   }
@@ -193,11 +193,10 @@ function updateArrows(): void {
   }
   if (game.mode === 'foot') arrows.point(game.car.x, game.car.z, 'cab', w, h);
   for (const m of runner.markers) if (m.active) arrows.point(m.x, m.z, m.kind, w, h);
-  // Findable from O1 on (paint needs the garage even when everything is maxed); lit when something is
-  // affordable or an objective sends the player there (O3). The intro keeps to one idea at a time.
+  // Findable once the garage opens (O3, DESIGN §7 tiers; paint needs it even when everything is maxed); lit
+  // when something is affordable or an objective sends the player there (O3, O7).
   const garageLit = goal.affordable || runner.wantsGarage;
-  const intro = runner.current?.id === 'intro';
-  if (!game.shop.open && !intro) arrows.point(garageView.padX, garageView.padZ, garageLit ? 'garage' : 'garageIdle', w, h);
+  if (!game.shop.open && game.garage.access.open) arrows.point(garageView.padX, garageView.padZ, garageLit ? 'garage' : 'garageIdle', w, h);
   arrows.end();
   if (runner.pulse !== arrowPulse) {
     arrowPulse = runner.pulse;
@@ -352,6 +351,10 @@ const loop = new FixedLoop({
       smoke.burst(game.car.x, game.car.z, 0.8);
     }
     if (ev.door) audio.door();
+    if (ev.garageClosed) {
+      objHud.toast('\u{1F512} Garage closed. Opens soon!');
+      audio.deny();
+    }
     game.consumeEvents();
     handleObjectiveEvents();
 
@@ -419,11 +422,11 @@ const loop = new FixedLoop({
     game.garage.nextGoal(rideHud.displayedMoney, goal);
     const px = driving || game.mode === 'hopIn' ? cabX : lerp(game.walker.prevX, game.walker.x, alpha);
     const pz = driving || game.mode === 'hopIn' ? cabZ : lerp(game.walker.prevZ, game.walker.z, alpha);
-    garageView.update(frameDt, goal.affordable, stage.camera.quaternion, px, pz);
+    garageView.update(frameDt, game.garage.access.open, goal.affordable, stage.camera.quaternion, px, pz);
     shopPanel.setOpen(game.shop.open, wallet.money, input.keyboardUsedLast);
     shopPanel.update(frameDt, wallet.money);
-    // The intro keeps the screen to one idea at a time: the garage goal shows from O1 on (DESIGN §8).
-    goalHint.update(rideHud.moneyShown && !game.shop.open && runner.current?.id !== 'intro', goal, rideHud.displayedMoney);
+    // The goal pill shows once the garage is open (O3); it hides when every level on sale is bought.
+    goalHint.update(rideHud.moneyShown && !game.shop.open && game.garage.access.open, goal, rideHud.displayedMoney);
     objHud.update(runner, frameDt, { shopOpen: game.shop.open, moving: input.state.magnitude > 0.05, canCallCab: game.canCallCab });
     updateArrows();
 
@@ -477,6 +480,7 @@ function handleObjectiveEvents(): void {
     saveTiming();
   }
   if (oe.toast) objHud.toast(oe.toast);
+  if (oe.unlock) objHud.toast(oe.unlock, true);
   if (oe.pop) {
     const at = toScreen(oe.popX, 2.5, oe.popZ);
     const m = hudTuning.payoutInset;
