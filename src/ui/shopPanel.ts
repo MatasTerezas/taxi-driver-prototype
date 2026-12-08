@@ -40,6 +40,7 @@ export class ShopPanel {
   private shown = false;
   private focus = 0;
   private shownMoney = -1;
+  private shownAccess = -1;
   private newItem: ShopItem | null = null;
   private newLeft = 0;
 
@@ -137,15 +138,26 @@ export class ShopPanel {
     this.newLeft = this.t.newTagTime;
   }
 
-  /** Per frame while open: only touches the DOM when money or the tag changes. */
+  /** Per frame while open: only touches the DOM when money, what is on sale or the tag changes. */
   update(frameDt: number, money: number): void {
     if (!this.shown) return;
     if (this.newItem && (this.newLeft -= frameDt) <= 0) {
       this.newItem = null;
       this.refresh(money);
-    } else if (money !== this.shownMoney) {
+    } else if (money !== this.shownMoney || this.accessStamp() !== this.shownAccess) {
       this.refresh(money);
     }
+  }
+
+  /**
+   * One number for what the garage sells now (open, paint, the free-upgrade lock, the caps): a step can change it
+   * while the panel is open (O3 phase 8: the free upgrade taken, the other Lv1s go on sale). No allocation.
+   */
+  private accessStamp(): number {
+    const a = this.garage.access;
+    let k = (a.open ? 1 : 0) + (a.paint ? 2 : 0) + (a.only ? 4 * (UPGRADE_IDS.indexOf(a.only) + 1) : 0);
+    for (const id of UPGRADE_IDS) k = k * 8 + a.caps[id];
+    return k;
   }
 
   key(k: MenuKey): void {
@@ -173,6 +185,7 @@ export class ShopPanel {
 
   refresh(money: number): void {
     this.shownMoney = money;
+    this.shownAccess = this.accessStamp();
     this.money.textContent = `$${money}`;
     const levels = this.garage.state.levels;
     let locked = false;

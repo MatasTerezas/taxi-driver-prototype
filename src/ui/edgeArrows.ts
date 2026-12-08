@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { HudTuning } from '../config/ui';
+import type { TargetKind } from '../game/guidance';
 import { fromPerimeter, spreadOnPerimeter, toPerimeter, type EdgeRect } from './edgeLayout';
 
 /**
@@ -7,7 +8,7 @@ import { fromPerimeter, spreadOnPerimeter, toPerimeter, type EdgeRect } from './
  * `park`, `owner`, `gate` = objective markers (R4: the O2 park and scarf owner, the O3 test-drive gate).
  * `errand` = the next errand stop; its icon is the errand's own (💍, 💐, 🎁), passed to `point`.
  */
-export type ArrowKind = 'passenger' | 'destination' | 'errand' | 'cab' | 'garage' | 'garageIdle' | 'park' | 'owner' | 'gate';
+export type ArrowKind = TargetKind;
 
 const ICON: Record<ArrowKind, string> = {
   passenger: '🙋',

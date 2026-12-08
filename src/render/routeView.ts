@@ -3,7 +3,9 @@ import { ERRANDS, type ErrandId } from '../config/objectives';
 import { palette } from '../config/render';
 import type { RidesTuning } from '../config/rides';
 import type { RideViewTuning } from '../config/ui';
+import type { GuideKind } from '../game/objectives';
 import type { RideSystem } from '../game/rides';
+import { routePolyline, type RouteGuide } from '../game/routeGuide';
 import type { RoadGraph } from '../world/roadGraph';
 import { signTexture } from './signTexture';
 
@@ -158,13 +160,27 @@ export class RouteView {
     this.root.visible = false;
   }
 
-  update(r: RideSystem, cabX: number, cabZ: number, frameDt: number): void {
+  /**
+   * The ride's route while a passenger rides; otherwise the objective step's guide (phase 8: the park kerb, the
+   * test-drive gate, the garage pad, the waiting passenger), with a zone where the player should stop.
+   */
+  update(r: RideSystem, step: RouteGuide, stepKind: GuideKind, cabX: number, cabZ: number, frameDt: number): void {
     const dest = r.destSpot;
-    const visible = r.phase === 'riding' && dest !== undefined;
+    const riding = r.phase === 'riding' && dest !== undefined;
+    const stepOn = !riding && step.active;
+    const visible = riding || stepOn;
     if (this.root.visible !== visible) this.root.visible = visible;
-    if (!visible || !dest) return;
+    if (!visible) return;
     this.time += frameDt;
-    const g = this.graph.grid;
+    if (!riding || !dest) {
+      // Gate and passenger have their own markers (the gate arch, the hail bubble): a zone only where to stop.
+      const zone = stepKind === 'park' || stepKind === 'garage';
+      this.errand.set(false, 0, 0, 1, this.time);
+      this.dest2.set(false, 0, 0, 1, this.time);
+      this.dest.set(zone, step.endX, step.endZ, 1, this.time);
+      this.placeChevrons(step, cabX, cabZ);
+      return;
+    }
     const errand = r.nextErrand;
     const id = r.nextErrandId;
     const s = r.plan.dropScale;
@@ -186,20 +202,13 @@ export class RouteView {
       this.chevrons.count = 0;
       return;
     }
+    this.placeChevrons(r.route, cabX, cabZ);
+  }
 
-    // Polyline: cab → centres of the route tiles after the cab's own → the target (errand or drop-off zone).
+  /** Chevrons along the guide's polyline (cab → route tile centres → its end), anchored to the end. */
+  private placeChevrons(guide: RouteGuide, cabX: number, cabZ: number): void {
     const pts = this.pts;
-    let n = 0;
-    pts[n++] = cabX;
-    pts[n++] = cabZ;
-    for (let i = 1; i < r.routeCount; i++) {
-      const tile = r.routeTiles[i] ?? 0;
-      pts[n++] = g.centerX(this.graph.colOf(tile));
-      pts[n++] = g.centerZ(this.graph.rowOf(tile));
-    }
-    pts[n++] = errand ? errand.zoneX : dest.zoneX;
-    pts[n++] = errand ? errand.zoneZ : dest.zoneZ;
-    const count = n / 2;
+    const count = routePolyline(this.graph, guide, cabX, cabZ, pts);
 
     let total = 0;
     for (let i = 1; i < count; i++) total += Math.hypot((pts[i * 2] ?? 0) - (pts[i * 2 - 2] ?? 0), (pts[i * 2 + 1] ?? 0) - (pts[i * 2 - 1] ?? 0));

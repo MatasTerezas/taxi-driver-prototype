@@ -136,10 +136,11 @@ describe('pickup and boarding (R2)', () => {
     expect(s.rides.routeMeters).toBeGreaterThanOrEqual(s.tuning.rideMinDistance);
     expect(s.rides.routeMeters).toBeLessThanOrEqual(s.tuning.rideMaxDistance);
     expect(s.rides.tip.fare).toBeGreaterThan(0);
-    // The tip starts at the rule's share of the fare and drains from the first step (phase 7).
+    // The tip starts at the rule's share of the fare and holds through the grace (phase 8).
     const t = s.rides.tip;
-    expect(t.tip).toBeCloseTo(t.fare * TIP_RULES.regular.startPct - t.drainRate * t.elapsed, 5);
-    expect(t.drainRate).toBeCloseTo((t.fare * TIP_RULES.regular.startPct) / (t.parTime + TIP_RULES.regular.drainGraceSec), 5);
+    expect(t.tip).toBeCloseTo(t.fare * TIP_RULES.regular.startPct, 5);
+    expect(t.holdTime).toBeCloseTo(t.parTime * s.tuning.tipHoldFrac, 5);
+    expect(t.drainRate).toBeCloseTo((t.fare * TIP_RULES.regular.startPct) / TIP_RULES.regular.drainSec, 5);
   });
 
   it('does not pick up while rolling, outside the radius, or on foot', () => {
@@ -201,18 +202,41 @@ describe('route guidance', () => {
     const s = setup();
     boardOne(s);
     const r = s.rides;
+    const g = r.route;
     const dest = r.destSpot!;
-    expect(r.routeCount).toBeGreaterThan(1);
-    expect(r.routeTiles[0]).toBe(s.graph.index(s.grid.colAt(s.cab.x), s.grid.rowAt(s.cab.z)));
-    expect(r.routeTiles[r.routeCount - 1]).toBe(dest.roadIndex);
+    expect(g.count).toBeGreaterThan(1);
+    expect(g.tiles[0]).toBe(s.graph.index(s.grid.colAt(s.cab.x), s.grid.rowAt(s.cab.z)));
+    expect(g.tiles[g.count - 1]).toBe(dest.roadIndex);
     // Stray: jump the cab to some far road tile. The route restarts from there.
-    const v = r.routeVersion;
+    const v = g.version;
     parkAt(s.cab, s.grid.centerX(1), s.grid.centerZ(1));
     s.cab.speed = 5;
     run(r, s.cab, DT);
-    expect(r.routeVersion).toBeGreaterThan(v);
-    expect(r.routeTiles[0]).toBe(s.graph.index(1, 1));
-    expect(r.routeTiles[r.routeCount - 1]).toBe(dest.roadIndex);
+    expect(g.version).toBeGreaterThan(v);
+    expect(g.tiles[0]).toBe(s.graph.index(1, 1));
+    expect(g.tiles[g.count - 1]).toBe(dest.roadIndex);
+  });
+
+  it('with an errand, the route leads to the errand from the moment the passenger is aboard, then on to the drop-off (phase 8)', () => {
+    const s = setup();
+    const r = s.rides;
+    r.plan.destKind = 'meters';
+    r.plan.destMeters = 250;
+    r.plan.errands = ['jeweller'];
+    boardOne(s);
+    expect(r.phase).toBe('riding');
+    const errand = r.nextErrand;
+    expect(errand).toBeTruthy();
+    const g = r.route;
+    // The bug: the first leg was aimed at the drop-off while the passenger was still boarding.
+    expect(g.target).toBe(errand?.roadIndex);
+    expect(g.tiles[g.count - 1]).toBe(errand?.roadIndex);
+    expect([g.endX, g.endZ]).toEqual([errand?.zoneX, errand?.zoneZ]);
+    parkAt(s.cab, errand?.zoneX ?? 0, errand?.zoneZ ?? 0);
+    run(r, s.cab, 0.3);
+    expect(r.nextErrand).toBeUndefined();
+    expect(g.target).toBe(r.destSpot?.roadIndex);
+    expect(g.tiles[g.count - 1]).toBe(r.destSpot?.roadIndex);
   });
 });
 

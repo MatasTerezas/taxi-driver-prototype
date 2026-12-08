@@ -47,12 +47,18 @@ export interface GarageAccess {
   paint: boolean;
   /** Highest level each upgrade can be bought up to now. */
   caps: Record<UpgradeId, number>;
+  /**
+   * While set, only this upgrade is on sale and paint waits (O3, phase 8: the free upgrade is one specific
+   * level, and nothing else can be bought until it is taken, so money can never spend the step's goal away).
+   */
+  only: UpgradeId | null;
 }
 
 /** Everything open up to Lv5: free roam, and the default for a garage with no objectives running. */
 export function setFullAccess(a: GarageAccess): GarageAccess {
   a.open = true;
   a.paint = true;
+  a.only = null;
   for (const id of UPGRADE_IDS) a.caps[id] = maxLevel(id);
   return a;
 }
@@ -144,7 +150,7 @@ export interface UpgradeGoal {
  */
 export class Garage {
   /** What is on sale now (DESIGN §7 tiers); everything until an objective runner says otherwise. */
-  readonly access: GarageAccess = setFullAccess({ open: true, paint: true, caps: { engine: 0, turbo: 0, tires: 0 } });
+  readonly access: GarageAccess = setFullAccess({ open: true, paint: true, caps: { engine: 0, turbo: 0, tires: 0 }, only: null });
 
   constructor(
     readonly state: GarageState,
@@ -161,9 +167,15 @@ export class Garage {
     return this.access.open ? Math.min(maxLevel(id), this.access.caps[id]) : 0;
   }
 
-  /** The next level is on sale (not maxed, not above the tier cap). */
+  /** The next level is on sale (not maxed, not above the tier cap, not held back for the free upgrade). */
   private onSale(id: UpgradeId): boolean {
-    return this.level(id) < this.cap(id);
+    const only = this.access.only;
+    return this.level(id) < this.cap(id) && (only === null || only === id);
+  }
+
+  /** Paint is on sale now (from O7, and never while a free upgrade waits). */
+  private paintOnSale(): boolean {
+    return this.access.open && this.access.paint && this.access.only === null;
   }
 
   /** Price of the next level, 0 with a coupon, -1 when maxed or not on sale yet. */
@@ -195,7 +207,7 @@ export class Garage {
     const p = PAINTS.find((x) => x.id === id);
     if (!p) return 'poor';
     if (this.state.paint === id) return 'equipped';
-    if (!this.access.open || !this.access.paint) return 'locked';
+    if (!this.paintOnSale()) return 'locked';
     if (this.state.paintsOwned.includes(id)) return 'owned';
     const price = this.paintPrice(p);
     if (price === 0) return 'free';
@@ -219,7 +231,7 @@ export class Garage {
     const p = PAINTS.find((x) => x.id === id);
     if (!p) return 'unknown';
     if (this.state.paint === id) return 'already';
-    if (!this.access.open || !this.access.paint) return 'locked';
+    if (!this.paintOnSale()) return 'locked';
     if (!this.state.paintsOwned.includes(id)) {
       const price = this.paintPrice(p);
       if (wallet.money < price) return 'poor';

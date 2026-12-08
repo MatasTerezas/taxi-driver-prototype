@@ -233,7 +233,7 @@ describe('prices (DESIGN §7: escalate, scale from fares)', () => {
     expect(priceFromRides(0.01, ridesTuning, shopTuning)).toBe(shopTuning.priceRounding);
   });
 
-  it('pacing (phase 7 tiers): $20 / 30 / 35 / 50 / 65; each tier is bought before the next opens; Lv4–Lv5 stay for free roam', () => {
+  it('pacing (phase 8 tiers): $20 / 30 / 35 / 50 / 65; each tier is bought before the next opens; Lv4 by the end of O10, Lv5 for free roam', () => {
     const ride = ridePayEstimate(ridesTuning);
     expect(ride).toBeGreaterThan(20);
     expect(ride).toBeLessThan(24);
@@ -272,7 +272,7 @@ describe('prices (DESIGN §7: escalate, scale from fares)', () => {
     // Every level on sale during the objectives is bought by the end of O10 ...
     const last = OBJECTIVES[OBJECTIVES.length - 1];
     for (const id of UPGRADE_IDS) expect(g.level(id)).toBe(last?.maxLevels[id]);
-    // ... and Lv4–Lv5 of all three are a real free-roam goal (several typical rides after the shift).
+    // ... and Lv5 of all three is a real post-game goal (several typical rides after the shift).
     let rest = 0;
     for (const id of UPGRADE_IDS) for (let l = g.level(id) + 1; l <= UPGRADE_MAX_LEVEL; l++) rest += upgradePrice(id, l, ridesTuning, shopTuning);
     expect((rest - w.money) / ride).toBeGreaterThan(5);

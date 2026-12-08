@@ -7,13 +7,14 @@ import { footTuning } from './config/foot';
 import { juiceTuning } from './config/juice';
 import { ridesTuning } from './config/rides';
 import { shopTuning, type UpgradeId } from './config/shop';
-import { ERRANDS, FREE_ROAM_CARD } from './config/objectives';
+import { FREE_ROAM_CARD } from './config/objectives';
 import { trafficTuning } from './config/traffic';
 import { cakeTuning, garageSignTuning, hudTuning, objectiveViewTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
 import { FixedLoop } from './core/loop';
 import { clamp, clamp01, lerp } from './core/math';
 import { Game } from './game/game';
+import { GuidanceTargets } from './game/guidance';
 import type { UpgradeGoal } from './game/garage';
 import { assignProgress, browserStorage, clearProgress, loadProgress, newProgress, saveProgress } from './game/save';
 import { TIMING_KEY, TimingLog } from './game/timingLog';
@@ -126,6 +127,7 @@ const rig = new CameraRig(stage.camera, cameraTuning);
 // Passengers or the destination, plus the cab, the garage and one objective marker.
 const arrowLayer = el('edge-arrows');
 const arrows = new EdgeArrows(arrowLayer, ridesTuning.maxHailing + 5, stage.camera, hudTuning);
+const targets = new GuidanceTargets(ridesTuning.maxHailing + 5);
 let arrowPulse = false;
 const rideHud = new RideHud(frame, hudTuning);
 rideHud.setMoney(wallet.money, false, wallet.money > 0 || wallet.ridesDone > 0);
@@ -174,30 +176,14 @@ function toScreen(x: number, y: number, z: number): THREE.Vector3 {
 }
 
 function updateArrows(): void {
-  const r = game.rides;
   const w = stage.width;
   const h = stage.height;
   arrows.begin();
-  if (r.phase === 'riding') {
-    // An errand stop first (the drop-off shows once they're done); a carpool points at both stops.
-    const errand = r.nextErrand;
-    const id = r.nextErrandId;
-    const d = r.destSpot;
-    const d2 = r.dest2Spot;
-    if (errand && id) arrows.point(errand.zoneX, errand.zoneZ, 'errand', w, h, ERRANDS[id].icon);
-    else {
-      if (d) arrows.point(d.zoneX, d.zoneZ, 'destination', w, h);
-      if (d2) arrows.point(d2.zoneX, d2.zoneZ, 'destination', w, h);
-    }
-  } else if (r.phase === 'search') {
-    for (const p of r.passengers) if (p.state === 'hailing') arrows.point(p.x, p.z, 'passenger', w, h);
+  const n = targets.collect(game, goal.affordable, garageView.padX, garageView.padZ);
+  for (let i = 0; i < n; i++) {
+    const t = targets.list[i];
+    if (t) arrows.point(t.x, t.z, t.kind, w, h, t.icon || undefined);
   }
-  if (game.mode === 'foot') arrows.point(game.car.x, game.car.z, 'cab', w, h);
-  for (const m of runner.markers) if (m.active) arrows.point(m.x, m.z, m.kind, w, h);
-  // Findable once the garage opens (O3, DESIGN §7 tiers; paint needs it even when everything is maxed); lit
-  // when something is affordable or an objective sends the player there (O3, O7).
-  const garageLit = goal.affordable || runner.wantsGarage;
-  if (!game.shop.open && game.garage.access.open) arrows.point(garageView.padX, garageView.padZ, garageLit ? 'garage' : 'garageIdle', w, h);
   arrows.end();
   if (runner.pulse !== arrowPulse) {
     arrowPulse = runner.pulse;
@@ -404,7 +390,7 @@ const loop = new FixedLoop({
     const cabZ = lerp(car.prevZ, car.z, alpha);
     passengerView.update(game.rides, alpha, frameDt, car.x, car.z, stage.camera.quaternion, rig.width);
     objectiveView.update(runner, alpha, frameDt);
-    routeView.update(game.rides, cabX, cabZ, frameDt);
+    routeView.update(game.rides, runner.guide, runner.guideKind, cabX, cabZ, frameDt);
     if (paid > 0) {
       // Clamped into the frame so the reward is always seen, even if the camera is still catching up.
       const at = toScreen(re.payX, 1.5, re.payZ);

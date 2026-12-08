@@ -18,10 +18,11 @@ import {
   type StepHints,
 } from '../config/objectives';
 import { ridesTuning } from '../config/rides';
-import { UPGRADE_IDS } from '../config/shop';
+import { UPGRADE_IDS, UPGRADES, type UpgradeId } from '../config/shop';
 import type { InputState } from '../input/input';
 import type { Game } from './game';
 import { setFullAccess, type GarageAccess } from './garage';
+import { RouteGuide } from './routeGuide';
 import { TimingLog } from './timingLog';
 
 /** World-space things the HUD points at (edge arrows) and the views mark. */
@@ -33,6 +34,13 @@ export interface Marker {
   x: number;
   z: number;
 }
+
+/**
+ * What the objective route guide points at (phase 8): every on-map target of a step gets chevrons, a marker or
+ * zone, and an edge arrow. `passenger` = the one named passenger waiting (O4–O10); O1's choice of three and
+ * the intro keep their hail bubbles and arrows only.
+ */
+export type GuideKind = 'none' | 'park' | 'gate' | 'garage' | 'passenger';
 
 /** The O2 scarf owner, a non-player figure in the park. */
 export interface Owner {
@@ -107,6 +115,11 @@ export class ObjectiveRunner {
   pulse = false;
   /** The garage arrow should be lit (O3 buy step). */
   wantsGarage = false;
+  /** Route chevrons to the current step's target (park kerb, gate, garage pad, the waiting passenger); rides use their own. */
+  readonly guide: RouteGuide;
+  guideKind: GuideKind = 'none';
+  /** The free upgrade of the current buy step (O3), null when there is none. */
+  couponFor: UpgradeId | null = null;
   /** Name of the objective that just finished (the banner flashes it with a tick). */
   doneName = '';
   readonly markers: Marker[] = [
@@ -165,6 +178,11 @@ export class ObjectiveRunner {
   private levelsAtStep = 0;
   private currentHint: Hint | null = null;
   private hintBest = -1;
+  private couponLevel = 0;
+  /** Guide targets from the map: the park kerb nearest the scarf owner, the gate's tile, a garage pad tile. */
+  private readonly ownerKerb: number;
+  private readonly gateTile: number;
+  private readonly padTile: number;
 
   constructor(
     private readonly game: Game,
@@ -212,6 +230,26 @@ export class ObjectiveRunner {
     }
     this.gateX = this.placeX('speedGate');
     this.gateZ = this.placeZ('speedGate');
+    this.guide = new RouteGuide(game.graph);
+    this.gateTile = game.graph.index(g.colAt(this.gateX), g.rowAt(this.gateZ));
+    const ox = this.placeX('scarfOwner');
+    const oz = this.placeZ('scarfOwner');
+    let kerb = -1;
+    let kerbD = Infinity;
+    let pad = -1;
+    for (let i = 0; i < game.graph.size; i++) {
+      const cx = g.centerX(game.graph.colOf(i));
+      const cz = g.centerZ(game.graph.rowOf(i));
+      const d = (cx - ox) ** 2 + (cz - oz) ** 2;
+      if (this.parkField[i] === 0 && d < kerbD) {
+        kerbD = d;
+        kerb = i;
+      }
+      // Any pad tile opens the shop: the first one found.
+      if (pad < 0 && g.rule(game.graph.colOf(i), game.graph.rowOf(i))?.kind === 'garagePad') pad = i;
+    }
+    this.ownerKerb = kerb;
+    this.padTile = pad;
     for (const id of Object.keys(AREAS) as AreaId[]) {
       const a = AREAS[id];
       const tiles: number[] = [];
@@ -254,6 +292,11 @@ export class ObjectiveRunner {
   /** Input for the sim this step: neutral while the glide plays. */
   filterInput(input: InputState): InputState {
     return this.inputLocked ? NEUTRAL_INPUT : input;
+  }
+
+  /** Debug and tests: jump to a step of the current objective (its entry effects run, as if just reached). */
+  jumpToStep(i: number): void {
+    if (this.data && i >= 0 && i < this.data.steps.length) this.enterStep(i);
   }
 
   /** Starts (or resumes) at the saved objective. Call once after the timing log is loaded. */
@@ -346,9 +389,11 @@ export class ObjectiveRunner {
     const errand = g.rides.nextErrandId;
     if (re.boarded && errand) this.events.toast = ERRANDS[errand].ask;
     if (re.errandDone) this.events.toast = ERRANDS[re.errandDone].done;
+    if (s) this.keepPaintAffordable(s);
     if (s && this.stepDone(s)) this.advance();
     this.refreshHint();
     this.refreshMarkers();
+    this.refreshGuide();
   }
 
   /**
@@ -387,13 +432,17 @@ export class ObjectiveRunner {
     const plan = g.rides.plan;
     // Traffic from O6 on (DESIGN §9); free roam keeps the last objective's.
     g.traffic.target = d ? (d.traffic ?? 0) : (OBJECTIVES[OBJECTIVES.length - 1]?.traffic ?? 0);
-    this.setGarageAccess(d);
     if (!d) {
+      this.setGarageAccess(null);
+      this.couponFor = null;
+      this.wantsGarage = false;
       g.rides.resetPlan();
       this.glide = -1;
       this.inputLocked = false;
       this.setHint(null);
       for (const m of this.markers) m.active = false;
+      this.guide.clear();
+      this.guideKind = 'none';
       return;
     }
     this.log.begin(d.id, d.name, d.targetSec, d.rangeSec[0], d.rangeSec[1]);
@@ -468,16 +517,49 @@ export class ObjectiveRunner {
     const s = this.stepData;
     this.inputLocked = s?.kind === 'glide';
     this.glide = s?.kind === 'glide' ? 0 : -1;
-    this.wantsGarage = s?.kind === 'buy';
-    if (s?.kind === 'buy' && s.coupon && g.garage.state.coupons === 0) g.garage.grantCoupon();
-    // O7 is never a dead end: a player who can't afford a colour gets the next one free.
-    if (s?.kind === 'buy' && s.item === 'paint' && s.freeIfBroke && g.garage.state.freePaints === 0) {
-      const price = g.garage.cheapestPaint();
-      if (price > g.rides.wallet.money) g.garage.grantFreePaint();
+    this.setGarageAccess(this.data, s);
+    // O3's free upgrade (phase 8): one named level, the only thing on sale until it is taken, so neither the
+    // wallet nor what is already owned (an old save) can leave the step without a goal.
+    this.couponFor = null;
+    if (s?.kind === 'buy' && s.coupon) {
+      const id = this.couponTarget(s.coupon);
+      this.couponFor = id;
+      if (id) {
+        this.couponLevel = g.garage.level(id);
+        if (g.garage.state.coupons === 0) g.garage.grantCoupon();
+        g.garage.access.only = id;
+      }
+      if (s.couponToast) this.events.toast = id ? s.couponToast.replace('{upgrade}', UPGRADES[id].name) : '\u{1F527} The garage is open!';
     }
+    this.wantsGarage = s?.kind === 'buy' && (s.item === 'paint' || this.couponFor !== null);
+    if (s) this.keepPaintAffordable(s);
     if (s?.kind === 'card') this.events.card = s.lines;
     this.refreshHint();
     this.refreshMarkers();
+    this.refreshGuide();
+  }
+
+  /**
+   * O7 is never a dead end: whenever a player can't afford a colour during the paint step, the next one is free.
+   * Checked every step, not only on entry (phase 8 story bot: spending everything on upgrades first, in the same
+   * shop visit, left no money for paint and the step waited for its 90 s end).
+   */
+  private keepPaintAffordable(s: StepData): void {
+    const gar = this.game.garage;
+    if (s.kind !== 'buy' || s.item !== 'paint' || !s.freeIfBroke || gar.state.freePaints > 0) return;
+    const price = gar.cheapestPaint();
+    if (price > this.game.rides.wallet.money) gar.grantFreePaint();
+  }
+
+  /**
+   * The free upgrade for a coupon step: the preferred one if it is below the step's tier cap, else the first that
+   * is (an old save may already own it), else null (everything at the cap: nothing to give, the step is done).
+   */
+  private couponTarget(pref: UpgradeId): UpgradeId | null {
+    const gar = this.game.garage;
+    if (gar.level(pref) < gar.cap(pref)) return pref;
+    for (const id of UPGRADE_IDS) if (gar.level(id) < gar.cap(id)) return id;
+    return null;
   }
 
   private advance(): void {
@@ -526,15 +608,20 @@ export class ObjectiveRunner {
     this.events.unlock = unlockText(wasOpen, wasPaint, wasCap, a, this.capSum(), this.data === null);
   }
 
-  /** The garage sells what the objective allows (DESIGN §7 tiers); free roam opens everything. */
-  private setGarageAccess(d: ObjectiveData | null): void {
+  /**
+   * The garage sells what the objective allows (DESIGN §7 tiers), or what the step says (O3's first pass:
+   * closed); free roam opens everything. A coupon step narrows it further (`enterStep`).
+   */
+  private setGarageAccess(d: ObjectiveData | null, step?: StepData): void {
     const a = this.game.garage.access;
     if (!d) {
       setFullAccess(a);
       return;
     }
-    a.open = d.garage !== 'closed';
-    a.paint = d.garage === 'all';
+    const level = step?.garage ?? d.garage;
+    a.open = level !== 'closed';
+    a.paint = level === 'all';
+    a.only = null;
     for (const id of UPGRADE_IDS) a.caps[id] = d.maxLevels[id];
   }
 
@@ -588,6 +675,7 @@ export class ObjectiveRunner {
       case 'gate':
         return driving && this.gatePass(s.record, s.beatFrac);
       case 'buy': {
+        if (s.item === 'upgrade' && s.coupon) return this.couponFor === null || g.garage.level(this.couponFor) > this.couponLevel;
         if (s.item === 'upgrade') return this.levelSum() > this.levelsAtStep;
         const gs = g.garage.state;
         return gs.paint !== this.paintAtStep || gs.paintsOwned.length > this.paintsAtStep;
@@ -780,11 +868,15 @@ export class ObjectiveRunner {
         // Nothing bought yet (the buy step hasn't finished): the coupon's level is applied for free.
         const buyIndex = d.steps.findIndex((s) => s.kind === 'buy');
         const buy = d.steps[buyIndex];
-        if (buy?.kind === 'buy' && this.stepIndex <= buyIndex) {
-          if (g.garage.state.coupons === 0) g.garage.grantCoupon();
-          // The fallback, or the first upgrade still on sale (an old save may already hold the fallback's level).
-          if (g.buyUpgrade(buy.fallback) !== 'bought') for (const id of UPGRADE_IDS) if (g.buyUpgrade(id) === 'bought') break;
-          this.events.toast = 'Free upgrade installed!';
+        if (buy?.kind === 'buy' && buy.coupon && this.stepIndex <= buyIndex) {
+          // The garage may still be closed (the first pass): open it as the buy step would, install the free one.
+          this.setGarageAccess(d, buy);
+          const id = this.couponTarget(buy.coupon);
+          if (id) {
+            if (g.garage.state.coupons === 0) g.garage.grantCoupon();
+            g.buyUpgrade(id);
+          }
+          this.events.toast = id ? 'Free upgrade installed!' : 'Nice driving!';
         } else {
           this.events.toast = 'Nice driving!';
         }
@@ -841,6 +933,70 @@ export class ObjectiveRunner {
     this.hintText = h ? h.text.replace('{best}', String(best)) : '';
     this.hintHand = h?.hand ?? false;
     this.hintVersion++;
+  }
+
+  /**
+   * Chevrons to the step's target while driving with no ride under way (the ride route takes over once a
+   * passenger boards): the park kerb by the scarf owner (O2), the test-drive gate (O3), the garage pad (O3's
+   * free upgrade, O7's paint) and the one named passenger waiting (O4–O10).
+   */
+  private refreshGuide(): void {
+    const g = this.game;
+    const gd = this.guide;
+    const s = this.stepData;
+    const grid = g.grid;
+    gd.track(g.car.x, g.car.z, g.car.yaw);
+    let kind: GuideKind = 'none';
+    let tile = -1;
+    let x = 0;
+    let z = 0;
+    if (s && g.mode === 'drive' && g.rides.phase === 'search') {
+      switch (s.kind) {
+        case 'reachOwner':
+          if (!this.owner.happy && this.ownerKerb >= 0) {
+            kind = 'park';
+            tile = this.ownerKerb;
+          }
+          break;
+        case 'gate':
+          kind = 'gate';
+          tile = this.gateTile;
+          x = this.gateX;
+          z = this.gateZ;
+          break;
+        case 'buy':
+          if (this.wantsGarage && !g.shop.open && this.padTile >= 0) {
+            kind = 'garage';
+            tile = this.padTile;
+          }
+          break;
+        case 'ride': {
+          if (this.data?.id === 'intro' || (this.data?.hailing ?? 0) > 1) break;
+          const p = g.rides.passengers.find((q) => q.state === 'hailing');
+          const spot = p ? g.rides.spots[p.spot] : undefined;
+          if (spot) {
+            kind = 'passenger';
+            tile = spot.roadIndex;
+            x = spot.zoneX;
+            z = spot.zoneZ;
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    this.guideKind = kind;
+    if (tile < 0) {
+      gd.clear();
+      return;
+    }
+    if (kind === 'park' || kind === 'garage') {
+      x = grid.centerX(g.graph.colOf(tile));
+      z = grid.centerZ(g.graph.rowOf(tile));
+    }
+    gd.aim(tile, x, z);
+    gd.refresh();
   }
 
   private refreshMarkers(): void {

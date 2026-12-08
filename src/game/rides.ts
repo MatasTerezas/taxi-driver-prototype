@@ -2,6 +2,7 @@ import type { ErrandId, PassengerKind } from '../config/objectives';
 import { DEFAULT_TIP_RULE, TIP_RULES, type RidesTuning, type TipRuleId } from '../config/rides';
 import { clamp } from '../core/math';
 import { UNREACHABLE, type CurbSpot, type RoadGraph } from '../world/roadGraph';
+import { RouteGuide } from './routeGuide';
 import { computeFare, newTipState, parTimeFor, tipStrategy, type TipSignals, type TipState } from './tips';
 
 /**
@@ -179,18 +180,10 @@ export class RideSystem {
   readonly plan: RidePlan;
   private activeRule: TipRuleId = DEFAULT_TIP_RULE;
 
-  /** Route guidance: tiles from the cab's tile to the destination tile. Refreshed when the cab changes tile. */
-  readonly routeTiles: Int32Array;
-  routeCount = 0;
-  /** Bumped whenever routeTiles changes, so views rebuild only then. */
-  routeVersion = 0;
+  /** Route guidance to the next errand stop, else the (guided) drop-off; it also tracks the cab's road tile. */
+  readonly route: RouteGuide;
 
-  private readonly routeField: Int16Array;
   private readonly scratch: Int16Array;
-  private routeFrom = -1;
-  private cabTile = -1;
-  private cabDirCol = 0;
-  private cabDirRow = 1;
   private spawnTimer = 0;
 
   constructor(
@@ -223,9 +216,8 @@ export class RideSystem {
       kind: 'regular',
     };
     this.resetPlan();
-    this.routeField = graph.makeField();
+    this.route = new RouteGuide(graph);
     this.scratch = graph.makeField();
-    this.routeTiles = new Int32Array(graph.size);
   }
 
   get hailingCount(): number {
@@ -299,7 +291,7 @@ export class RideSystem {
    */
   step(dt: number, cab: CabState, driving: boolean, sig: TipSignals = STILL): void {
     const t = this.t;
-    this.trackCab(cab);
+    this.route.track(cab.x, cab.z, cab.yaw);
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
@@ -351,7 +343,7 @@ export class RideSystem {
           this.errandIndex++;
           this.aimRoute();
         }
-        this.refreshRoute();
+        this.route.refresh();
         return;
       }
       const d = this.destSpot;
@@ -365,7 +357,7 @@ export class RideSystem {
       } else if (d && stopped && this.inZone(cab, d)) {
         if (this.dest2 >= 0) this.firstStop(cab);
         else this.dropOff(cab, 1);
-      } else if (this.guide) this.refreshRoute();
+      } else if (this.guide) this.route.refresh();
     }
   }
 
@@ -381,7 +373,7 @@ export class RideSystem {
     if (this.phase !== 'riding' || this.errandIndex >= this.errandCount) return;
     this.errandCount = this.errandIndex;
     this.aimRoute();
-    this.refreshRoute();
+    this.route.refresh();
   }
 
   /** Assist (O9): the route line picks the carpool stop nearer the cab by road. */
@@ -389,14 +381,14 @@ export class RideSystem {
     if (this.phase !== 'riding' || this.guide || this.dest2 < 0) return;
     const a = this.destSpot;
     const b = this.dest2Spot;
-    if (a && b && this.graph.dist(this.cabTile, b.roadIndex) < this.graph.dist(this.cabTile, a.roadIndex)) {
+    if (a && b && this.graph.dist(this.route.tile, b.roadIndex) < this.graph.dist(this.route.tile, a.roadIndex)) {
       const t = this.dest;
       this.dest = this.dest2;
       this.dest2 = t;
     }
     this.guide = true;
     this.aimRoute();
-    this.refreshRoute();
+    this.route.refresh();
   }
 
   /**
@@ -411,7 +403,7 @@ export class RideSystem {
     if (this.phase !== 'riding') return;
     const g = this.graph;
     let left = 0;
-    let at = this.cabTile;
+    let at = this.route.tile;
     for (let k = this.errandIndex; k < this.errandCount; k++) {
       const v = this.spots[this.errandSpots[k] ?? -1]?.roadIndex ?? at;
       left += Math.max(0, g.dist(at, v));
@@ -436,13 +428,13 @@ export class RideSystem {
     this.errandIds = this.plan.errands;
     this.dest2 = -1;
     const s = this.spots[spot];
-    this.dest = this.pickDestination(s ? s.roadIndex : this.cabTile, spot);
+    this.dest = this.pickDestination(s ? s.roadIndex : this.route.tile, spot);
     return this.dest;
   }
 
   /** Debug: spawn a passenger close to the cab now (ignores the timer and the cap; needs a free slot). */
   spawnNow(cab: CabState): boolean {
-    this.trackCab(cab);
+    this.route.track(cab.x, cab.z, cab.yaw);
     return this.spawn(cab, 12, 45, false);
   }
 
@@ -504,8 +496,7 @@ export class RideSystem {
     this.current = -1;
     this.dest = this.dest2 = -1;
     this.errandCount = this.errandIndex = 0;
-    this.routeCount = 0;
-    this.routeVersion++;
+    this.route.clear();
     this.spawnTimer = 0;
   }
 
@@ -641,7 +632,7 @@ export class RideSystem {
     this.errandIndex = 0;
     this.errandIds = this.plan.errands;
     this.dest2 = -1;
-    this.dest = this.pickDestination(from ? from.roadIndex : this.cabTile, p.spot);
+    this.dest = this.pickDestination(from ? from.roadIndex : this.route.tile, p.spot);
     const d = this.destSpot;
     if (!d) {
       // No destination at all (cannot happen on a connected map): end the ride without pay, never stuck.
@@ -650,7 +641,6 @@ export class RideSystem {
       this.current = -1;
       return;
     }
-    this.aimRoute();
     this.activeRule = this.tipRule;
     const s = this.tip;
     s.fare = computeFare(this.routeMeters, this.t);
@@ -662,19 +652,23 @@ export class RideSystem {
     this.farePaid = 0;
     // Carpool: the order is the player's call, so no route line until they pick (or the assist does).
     this.guide = this.dest2 < 0;
-    this.routeCount = 0;
-    this.routeVersion++;
     this.phase = 'riding';
-    this.routeFrom = -1;
-    if (this.guide) this.refreshRoute();
+    // Aimed after the errands are planned, at the first errand (phase 8 fix: it used to aim while still
+    // boarding, at the final drop-off, and the view drew a diagonal from there to the errand zone).
+    this.aimRoute();
+    if (this.guide) this.route.refresh();
     this.events.boarded = true;
   }
 
-  /** Points route guidance at the next errand stop, or at the drop-off once they're all done. */
+  /**
+   * Points route guidance at the next errand stop, or at the drop-off once they're all done. Chosen by the
+   * errand index alone, never by the phase, so it is right whenever it is called (boarding included).
+   */
   private aimRoute(): void {
-    const target = this.nextErrand?.roadIndex ?? this.destSpot?.roadIndex ?? -1;
-    this.graph.distancesFrom(target, this.routeField);
-    this.routeFrom = -1;
+    const errand = this.errandIndex < this.errandCount ? this.spots[this.errandSpots[this.errandIndex] ?? -1] : undefined;
+    const s = errand ?? this.destSpot;
+    if (s) this.route.aim(s.roadIndex, s.zoneX, s.zoneZ);
+    else this.route.clear();
   }
 
   /**
@@ -702,7 +696,7 @@ export class RideSystem {
     this.dest2 = -1;
     this.guide = true;
     this.aimRoute();
-    this.refreshRoute();
+    this.route.refresh();
   }
 
   private pay(cab: CabState, fare: number, tip: number): void {
@@ -747,8 +741,7 @@ export class RideSystem {
     this.dest = this.dest2 = -1;
     this.guide = true;
     this.errandCount = this.errandIndex = 0;
-    this.routeCount = 0;
-    this.routeVersion++;
+    this.route.clear();
   }
 
   // --- Selection (pure given rng; reservoir sampling, so no candidate arrays) ---
@@ -766,8 +759,8 @@ export class RideSystem {
         break;
       }
     }
-    if (!p || this.cabTile < 0) return false;
-    this.graph.distancesFrom(this.cabTile, this.scratch);
+    if (!p || this.route.tile < 0) return false;
+    this.graph.distancesFrom(this.route.tile, this.scratch);
     let pick = this.sampleSpawn(cab, minD, maxD, byRoad);
     if (pick < 0) pick = this.sampleSpawn(cab, minD, Infinity, byRoad);
     if (pick < 0) pick = this.sampleSpawn(cab, 0, Infinity, byRoad);
@@ -1118,35 +1111,6 @@ export class RideSystem {
       if ((s.x - q.x) ** 2 + (s.z - q.z) ** 2 < space2) return true;
     }
     return false;
-  }
-
-  // --- Cab tracking and route ---
-
-  private trackCab(cab: CabState): void {
-    const g = this.graph.grid;
-    const col = g.colAt(cab.x);
-    const row = g.rowAt(cab.z);
-    // Push-out keeps the cab centre on drivable tiles; if it ever isn't, keep the last good tile.
-    if (g.isDrivable(col, row)) this.cabTile = this.graph.index(col, row);
-    const fx = Math.sin(cab.yaw);
-    const fz = Math.cos(cab.yaw);
-    if (Math.abs(fx) > Math.abs(fz)) {
-      this.cabDirCol = fx > 0 ? 1 : -1;
-      this.cabDirRow = 0;
-    } else {
-      this.cabDirCol = 0;
-      this.cabDirRow = fz > 0 ? 1 : -1;
-    }
-  }
-
-  private refreshRoute(): void {
-    if (this.cabTile === this.routeFrom || this.cabTile < 0) return;
-    const n = this.graph.trace(this.routeField, this.cabTile, this.cabDirCol, this.cabDirRow, this.routeTiles);
-    // Keep the previous route if this tile somehow has none (never leave guidance empty mid-ride).
-    if (n === 0) return;
-    this.routeFrom = this.cabTile;
-    this.routeCount = n;
-    this.routeVersion++;
   }
 
   private doorX(cab: CabState, sign: number): number {

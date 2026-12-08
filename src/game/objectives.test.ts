@@ -217,11 +217,20 @@ describe('level tiers (DESIGN §7 phase 7: the garage opens at O3, levels unlock
     runFor(g, DT);
     expect(parkOnPad()).toBe(true);
 
+    // O3 (phase 8): closed for the first test-drive pass; then only the free Engine level; then the Lv1s.
     r.start(OBJECTIVES.findIndex((o) => o.id === 'O3'));
+    expect(g.garage.access.open).toBe(false);
+    expect(g.buyUpgrade('turbo')).toBe('locked');
+    r.jumpToStep(1);
     expect(parkOnPad()).toBe(false);
     expect(g.shop.open).toBe(true);
+    expect(g.buyUpgrade('turbo')).toBe('locked');
+    expect(g.choosePaint('mint')).toBe('locked');
     expect(g.buyUpgrade('engine')).toBe('bought');
+    runFor(g, DT);
+    expect(r.stepData?.kind).toBe('gate');
     expect(g.buyUpgrade('engine')).toBe('locked');
+    expect(g.buyUpgrade('turbo')).toBe('bought');
     expect(g.choosePaint('mint')).toBe('locked');
 
     r.start(OBJECTIVES.findIndex((o) => o.id === 'O7'));
@@ -243,10 +252,13 @@ describe('level tiers (DESIGN §7 phase 7: the garage opens at O3, levels unlock
       if (r.events.unlock) seen.push(`${r.current?.id ?? 'free'}: ${r.events.unlock}`);
       r.consumeEvents();
     }
+    // O3 opens the garage mid-objective with its own toast (the free upgrade); skipped from its closed first
+    // step, O4 is where the garage is first seen open.
     expect(seen).toEqual([
-      'O3: \u{1F527} The garage is open!',
+      'O4: \u{1F527} The garage is open!',
       'O5: \u{1F513} Lv2 upgrades unlocked!',
       'O7: \u{1F513} Lv3 upgrades + paint!',
+      'O9: \u{1F513} Lv4 upgrades unlocked!',
       'free: \u{1F513} Upgrades up to Lv5!',
     ]);
   });
@@ -297,7 +309,8 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
         expect(drivenMin(g)).toBeGreaterThanOrEqual(meters);
       }
     }
-  });
+    // Every cab tile × every engine level: ~5 s, over Vitest's default timeout under a full parallel run.
+  }, 60_000);
 
   it('every objective has a floor model, and it is ≥ 30 s (O8 is a fixed 90 s)', () => {
     for (const o of OBJECTIVES) {
@@ -645,6 +658,22 @@ describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data s
     expect(Math.hypot((p?.x ?? 0) - px(r, 'photographer'), (p?.z ?? 0) - pz(r, 'photographer'))).toBeLessThan(6);
   });
 
+  it('O7: spending everything on upgrades first, in the same visit, still leaves a colour to take (phase 8)', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    g.rides.wallet.money = 60;
+    r.start(OBJECTIVES.findIndex((o) => o.id === 'O7'));
+    expect(g.garage.state.freePaints).toBe(0);
+    while (UPGRADE_IDS.some((id) => g.buyUpgrade(id) === 'bought'));
+    // Broke for paint now: the cheapest colour costs more than what is left.
+    expect(g.rides.wallet.money).toBeLessThan(g.garage.cheapestPaint());
+    runFor(g, DT);
+    expect(g.garage.state.freePaints).toBe(1);
+    expect(g.choosePaint('mint')).toBe('bought');
+    runFor(g, DT);
+    expect(r.stepData?.kind).toBe('ride');
+  });
+
   it('traffic: cars keep moving, yield and respawn instead of blocking; a contact shoves the cab and counts as a bump', () => {
     const g = makeGame();
     g.traffic.target = 6;
@@ -683,5 +712,101 @@ describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data s
       for (const q of g.traffic.cars) if (q.active) maxHeld = Math.max(maxHeld, q.held);
     }
     expect(maxHeld).toBeLessThanOrEqual(4.1);
+  });
+});
+
+describe('O3 First Upgrade (phase 8): test drive → free Engine level → beat it, never soft-locked', () => {
+  const o3 = OBJECTIVES.findIndex((o) => o.id === 'O3');
+  const beat = obj('O3').steps.find((s) => s.kind === 'gate' && !s.record);
+  const beatFrac = beat?.kind === 'gate' ? beat.beatFrac : 1;
+
+  function cross(g: Game, speed: number): void {
+    const r = g.objectives;
+    g.car.teleport(r.gateX, r.gateZ + 0.2, Math.PI);
+    g.car.speed = speed;
+    g.car.vz = -speed;
+    runFor(g, 4 / 60);
+  }
+
+  function onPad(g: Game): void {
+    const pad = padTiles(g)[0] ?? -1;
+    g.car.teleport(g.grid.centerX(g.graph.colOf(pad)), g.grid.centerZ(g.graph.rowOf(pad)), 0);
+    runFor(g, 0.5);
+  }
+
+  it('the garage stays closed for the first pass, then sells only the free Engine level, then the Lv1s', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    g.rides.wallet.money = 1000;
+    r.start(o3);
+    g.mode = 'drive';
+    expect(r.stepData?.kind).toBe('gate');
+    expect(g.garage.access.open).toBe(false);
+    for (const id of UPGRADE_IDS) expect(g.buyUpgrade(id)).toBe('locked');
+    cross(g, g.carTuning.maxSpeed);
+    expect(r.stepData?.kind).toBe('buy');
+    expect(r.couponFor).toBe('engine');
+    expect(r.wantsGarage).toBe(true);
+    onPad(g);
+    expect(g.shop.open).toBe(true);
+    expect(g.garage.upgradeOffer('engine', 1000)).toBe('free');
+    expect(g.garage.upgradeOffer('turbo', 1000)).toBe('locked');
+    expect(g.buyUpgrade('turbo')).toBe('locked');
+    expect(g.choosePaint('mint')).toBe('locked');
+    const money = g.rides.wallet.money;
+    expect(g.buyUpgrade('engine')).toBe('bought');
+    expect(g.rides.wallet.money).toBe(money);
+    runFor(g, DT);
+    expect(r.stepData?.kind).toBe('gate');
+    expect(g.buyUpgrade('turbo')).toBe('bought');
+    expect(g.buyUpgrade('tires')).toBe('bought');
+  });
+
+  it('can always be finished, whatever the wallet, the levels owned or a leftover coupon (old saves)', () => {
+    let cases = 0;
+    for (let mask = 0; mask < 8; mask++) {
+      for (const money of [0, 25, 1000]) {
+        for (const coupons of [0, 1]) {
+          const g = makeGame();
+          const r = g.objectives;
+          const label = `levels ${mask.toString(2).padStart(3, '0')}, $${money}, ${coupons} coupon(s)`;
+          UPGRADE_IDS.forEach((id, k) => (g.garage.state.levels[id] = (mask >> k) & 1));
+          g.rides.wallet.money = money;
+          g.garage.state.coupons = coupons;
+          r.start(o3);
+          g.mode = 'drive';
+          // The worst baseline: flat out at top speed.
+          cross(g, g.carTuning.maxSpeed);
+          if (mask === 7) expect(r.couponFor, `${label}: nothing left to give`).toBeNull();
+          if (r.stepData?.kind === 'buy') {
+            // A player who taps every button on the panel.
+            onPad(g);
+            expect(g.shop.open, label).toBe(true);
+            for (const id of [...UPGRADE_IDS].reverse()) g.buyUpgrade(id);
+            for (const p of ['mint', 'cherry']) g.choosePaint(p);
+            runFor(g, DT);
+          }
+          expect(r.stepData?.kind, label).toBe('gate');
+          expect(UPGRADE_IDS.every((id) => g.garage.level(id) >= 1) || g.garage.level('engine') >= 1, label).toBe(true);
+          // Any pass at the beat fraction of the cab's top speed beats it, even when the baseline was flat out.
+          // (+1 m/s: with no stick the cab brakes during the crossing frame.)
+          cross(g, beatFrac * g.carTuning.maxSpeed + 1);
+          expect(r.current?.id, label).toBe('O4');
+          expect(r.log.run.rows.find((x) => x.id === 'O3')?.graceful, label).toBe(false);
+          cases++;
+        }
+      }
+    }
+    expect(cases).toBe(48);
+  });
+
+  it('the graceful end installs the free level even from the first pass (garage still closed)', () => {
+    const g = makeGame();
+    const r = g.objectives;
+    r.start(o3);
+    g.mode = 'drive';
+    runFor(g, objectiveTiming.endSec + 0.5);
+    expect(r.current?.id).toBe('O4');
+    expect(g.garage.level('engine')).toBe(1);
   });
 });

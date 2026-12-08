@@ -139,6 +139,13 @@ export const ERRANDS = {
     hint: { icon: '\u{1F381}', text: 'Stop at the gift shop' },
     done: '\u{1F381} Gift wrapped! To the harbour',
   },
+  balloons: {
+    icon: '\u{1F388}',
+    name: 'Balloons',
+    ask: '\u{1F388} Balloons for the party! Gently...',
+    hint: { icon: '\u{1F388}', text: 'Stop for balloons, gently' },
+    done: '\u{1F388} Party ready! Now home, gently',
+  },
   photoStop: {
     icon: '\u{1F4F8}',
     name: 'Photo spot',
@@ -196,7 +203,17 @@ export interface RideRule {
   dest: DestRule;
 }
 
-export type StepData =
+/** What every step may carry. */
+export interface StepBase {
+  /**
+   * The garage while this step runs, instead of the objective's `garage` (O3, phase 8: closed for the first
+   * test-drive pass, so nothing can be bought before the free upgrade).
+   */
+  garage?: GarageAccessLevel;
+}
+
+export type StepData = StepBase &
+  (
   /** Intro camera glide over the town; input locked; a tap skips. */
   | { kind: 'glide'; seconds: number }
   /** Get into the cab (walk + ring). */
@@ -210,14 +227,17 @@ export type StepData =
   /** O3: pass the speed gate. `record` stores the speed; `beatFrac` needs that fraction of top speed. */
   | { kind: 'gate'; record: boolean; beatFrac: number; hints: StepHints }
   /**
-   * Buy at the garage. O3 (`item: 'upgrade'`): any upgrade level; `coupon` grants the free one when the step
-   * starts, and `fallback` is the level its graceful end installs. O7 (`item: 'paint'`): a new colour (or
-   * switching to one already owned); `freeIfBroke` makes the next colour free when the player can't afford
-   * one, so the step is never a dead end.
+   * Buy at the garage. O3 (`item: 'upgrade'`, phase 8): `coupon` names the free upgrade (its next level); while
+   * it waits the garage sells nothing else, and `couponToast` opens the step (`{upgrade}` = its name). If that
+   * upgrade is already at the tier cap (an old save), the first one below it is free instead; if none is, the
+   * step is already done. The graceful end installs it. O7 (`item: 'paint'`): a new colour (or switching to
+   * one already owned); `freeIfBroke` makes the next colour free when the player can't afford one, so the step
+   * is never a dead end.
    */
-  | { kind: 'buy'; item: 'upgrade' | 'paint'; coupon: boolean; freeIfBroke?: boolean; fallback: UpgradeId; hints: StepHints }
+  | { kind: 'buy'; item: 'upgrade' | 'paint'; coupon: UpgradeId | null; couponToast?: string; freeIfBroke?: boolean; hints: StepHints }
   /** A card that auto-advances (a tap skips). */
-  | { kind: 'card'; seconds: number; lines: readonly string[] };
+  | { kind: 'card'; seconds: number; lines: readonly string[] }
+  );
 
 export type StepKind = StepData['kind'];
 
@@ -290,11 +310,15 @@ export interface ObjectiveData {
 }
 
 const backToCab: Hint = { icon: '\u{1F695}', text: 'Back to the cab' };
-/** Level tiers (DESIGN §7, phase 7): Lv1 from O3, Lv2 from O5, Lv3 (and paint) from O7, Lv4–Lv5 in free roam. */
+/**
+ * Level tiers (DESIGN §7, phase 8): Lv1 from O3, Lv2 from O5, Lv3 (and paint) from O7, Lv4 from O9, Lv5 after
+ * O10 (post-game). The story reaches Lv4 on every upgrade (money checked by the story bot, bot.test.ts).
+ */
 const LV0 = { engine: 0, turbo: 0, tires: 0 } as const;
 const LV1 = { engine: 1, turbo: 1, tires: 1 } as const;
 const LV2 = { engine: 2, turbo: 2, tires: 2 } as const;
 const LV3 = { engine: 3, turbo: 3, tires: 3 } as const;
+const LV4 = { engine: 4, turbo: 4, tires: 4 } as const;
 
 /** The sequence: intro, then O1–O10 (DESIGN §8–9). After the last one the town is free roam. */
 export const OBJECTIVES: readonly ObjectiveData[] = [
@@ -417,14 +441,22 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 0,
     ride: null,
-    // The garage opens: the coupon's free level, and the money buys the other Lv1s.
+    // Phase 8 order: the first test-drive pass with the garage closed (the baseline), then the garage opens
+    // with one free Engine level (nothing else on sale until it is taken), then beat the baseline. After the
+    // free one, money buys the other Lv1s.
     garage: 'upgrades',
     maxLevels: LV1,
     // "Speed trap" read like police and a fine to a casual audience (phase 6): it's a friendly test drive.
     startToast: '\u{1F3C1} Time for a test drive!',
     steps: [
-      { kind: 'gate', record: true, beatFrac: 0, hints: { drive: { icon: '\u{1F3C1}', text: 'Through the test gate' }, foot: backToCab } },
-      { kind: 'buy', item: 'upgrade', coupon: true, fallback: 'engine', hints: { drive: { icon: '\u{1F381}', text: 'Free upgrade!' }, foot: backToCab } },
+      { kind: 'gate', garage: 'closed', record: true, beatFrac: 0, hints: { drive: { icon: '\u{1F3C1}', text: 'Through the test gate' }, foot: backToCab } },
+      {
+        kind: 'buy',
+        item: 'upgrade',
+        coupon: 'engine',
+        couponToast: '\u{1F381} Garage open! Free {upgrade} upgrade',
+        hints: { drive: { icon: '\u{1F381}', text: 'Get your free upgrade' }, foot: backToCab },
+      },
       { kind: 'gate', record: false, beatFrac: 0.8, hints: { drive: { icon: '\u{1F3C1}', text: 'Beat {best} km/h' }, foot: backToCab } },
     ],
   },
@@ -498,7 +530,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     end: 'dropHere',
     floor: true,
     hailing: 1,
-    ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26 } },
+    // Phase 8: a labelled balloon stop on the way to the party: a stop with a cake aboard is the lesson (brake
+    // gently), and it adds a real stop. 26 s still fits from every pickup at Lv2 leading on (27+ doubles back).
+    ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26, errands: ['balloons'] } },
     garage: 'upgrades',
     maxLevels: LV2,
     startToast: '\u{1F382} Grandma has a cake!',
@@ -535,7 +569,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnMax: 0,
       // A photo stop for the new paint, then the seafront; grown so the whole objective takes a competent
       // player ≥ 30 s wherever the shop stop was (phase 7: a labelled stop instead of checkpoints).
-      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop'], endNear: 'seafront', fillToSec: 23 },
+      // fillToSec 25 (phase 8, was 23): a little more showcase; 26+ doubles back from the photographer's spot at Lv3.
+      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop'], endNear: 'seafront', fillToSec: 25 },
     },
     garage: 'all',
     maxLevels: LV3,
@@ -546,9 +581,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       {
         kind: 'buy',
         item: 'paint',
-        coupon: false,
+        coupon: null,
         freeIfBroke: true,
-        fallback: 'engine',
         hints: { drive: { icon: '\u{1F3A8}', text: 'Repaint your cab' }, foot: backToCab },
       },
       {
@@ -606,9 +640,10 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     // One pair of friends waiting together at one spot (phase 7).
     hailing: 1,
-    ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [8, 14], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 24, stops: 2 } },
+    // 22 s (phase 8, was 24): with Lv4 on sale from O9, a 24 s carpool no longer fits the town from every pickup.
+    ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [10, 16], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 22, stops: 2 } },
     garage: 'all',
-    maxLevels: LV3,
+    maxLevels: LV4,
     startToast: '\u{1F91D} Two friends, two stops',
     bonus: 10,
     traffic: 6,
@@ -628,8 +663,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     id: 'O10',
     name: 'The Big Fare',
     teaches: 'Mastery: a VIP with two errands, then the harbour at sunset (speed and drift style)',
-    targetSec: 75,
-    rangeSec: [60, 90],
+    targetSec: 70,
+    // Phase 8 (user): 45–90 s, still inside the brief; the phone run's 59.96 s was a good finale, not a short one.
+    rangeSec: [45, 90],
     assist: 'shortRoute',
     assistAt: 65,
     end: 'dropHere',
@@ -642,10 +678,11 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnMin: 0,
       spawnMax: 0,
       // Two labelled stops for the VIP (florist, gift shop), then the harbour.
-      dest: { kind: 'duration', fastestSec: 28, errands: ['florist', 'giftShop'], endNear: 'seafront' },
+      // 31 s (phase 8, was 28): the whole game stays over 10 minutes after the routing fix (O4 no longer 90 s).
+      dest: { kind: 'duration', fastestSec: 31, errands: ['florist', 'giftShop'], endNear: 'seafront' },
     },
     garage: 'all',
-    maxLevels: LV3,
+    maxLevels: LV4,
     // The VIP rule in one line (phase 7: no cake slices here, that is O6's rule): quick, and drifts add style.
     startToast: '\u{1F3A9} VIP! Be quick, drift in style',
     bonus: 20,
