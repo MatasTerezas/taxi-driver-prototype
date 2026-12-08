@@ -489,10 +489,15 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 - **Paint slot (built for the shop):** the cab has exactly **one repaintable material, named `Paint`** (body panels and roof). The game sets that material's base colour from `PAINTS` (`src/config/shop.ts`); everything else on the cab uses the shared palette material. The Blender cab must keep this rule: one material slot named `Paint` with a white/neutral base colour (no colour baked into its texture), so the tint is the colour. Then the Blender cab drops in with no shop rework. In code: `CarView.setPaint()` and `PAINT_MATERIAL_NAME` in `src/render/carView.ts`.
 - **Style guide:** `docs/ART.md` (palette hex, light, shape language, scale/axes, triangle budgets, naming, CC0 kit candidates). The cab is built: `art/cab.blend` → `public/assets/cab.glb` (2,856 triangles, 26 KB, loaded lazily; the greybox cab drives until it arrives and stays if loading fails).
 - **Shared palette as vertex colours (2026-12-05, refines "one palette texture"):** models carry a `Color` attribute and use one material `Palette`; no textures. Kit models with a colormap texture get it baked to vertex colours on import. Same draw-call result, no texture memory, and it matches the greybox code.
+- **Town from CC0 kits (v1.3, phase 8):** Kenney City Kit Roads, Suburban, Commercial (parasol) and Nature Kit (`docs/CREDITS.md`), rebuilt by `art/town_build.py` in Blender into one 80 KB `public/assets/town.glb` of 18 pieces (roads, lamp, 4 houses, 3 trees, bush, flowers, rock, parasol), each on the `Palette` material. The tile map stays the source of truth: `src/world/townDressing.ts` picks every piece from it (road piece and rotation from the drivable neighbours, a house per building tile facing a road with a palette roof, trees and props only on tiles the cab can't drive on), tested in `townDressing.test.ts`. Collision is unchanged (grid). The greybox builder keeps the base (ground, sidewalk slabs, park and hedges, plaza, garage pad and building, water) and is the whole-town fallback.
+  - **Instancing + culling (`src/render/kitTownView.ts`):** one InstancedMesh per piece (18 draw calls for the town at any size). Instances are sorted by 3 × 3-tile sector; each frame the camera's ground rectangle (+10 m) picks the sectors, and only when that set changes are their instances copied into the meshes (no allocation). A tint key in the shared material gives each roof, crown and bush its own colour.
+  - **Measured (headless Edge, 412 × 915 portrait):** gameplay views draw 27–60k triangles and 29–43 draw calls (max driving width 28 m: 59.6k / 31); the 150 m debug overview would draw 270k (not a gameplay view). Download +80 KB. Every placed instance together is 258k triangles, which is why per-sector culling is needed.
+  - **Preload:** the intro waits for the kit (small loading bar; 0.7 s on localhost). After `loadTimeoutSec` (6 s) or on any load error the greybox town is used and a late kit is ignored, so nothing pops mid-game. First input still counts from page open.
+  - **Not yet:** landmarks (garage and harbour still greybox boxes), driver, passengers, traffic cars.
 - **Pipeline:**
   1. Hero assets are modeled in Blender via Blender MCP. Kit assets are imported into Blender and re-pointed to the palette. Both end up on one shared palette material.
   2. Export `.glb` with transforms applied, Y-up, 1 unit = 1 m.
-  3. Run `gltf-transform` (meshopt, quantize, dedup, prune; no join/flatten/palette, so node names survive): `npm run assets:cab`.
+  3. Run `gltf-transform` (meshopt, quantize, dedup, prune; no join/flatten/palette, so node names survive): `npm run assets:cab`, `npm run assets:town`.
   4. Put the result in `public/assets/`.
 
 ## 14. Scope: built first, cut first
@@ -554,6 +559,9 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v1.3 · 2026-12-08 (phase 8, part B: town art)**
+  - §13 the town from Kenney CC0 kits: roads, houses, trees, props as one 80 KB GLB; instanced per piece with per-sector culling; dressing from the tile map (tested); preload with a loading bar and a greybox fallback. Measured 27–60k triangles, 29–43 draw calls in gameplay views.
 
 - **v1.3 · 2026-12-08 (phase 8, from the user's phase 7 phone run)**
   - §9 O3: test drive first, then the garage opens with a free Engine Lv1 (only it on sale until taken), then beat the baseline; no soft lock for any wallet or owned levels (48-case test).
