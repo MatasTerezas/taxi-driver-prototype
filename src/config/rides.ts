@@ -57,8 +57,17 @@ export const ridesTuning = {
    */
   parSpeed: 8,
   parGrace: 4,
-  /** Par time added per extra stop on the way (an errand, a carpool's first drop-off), s. */
-  parStopSec: 3,
+  /**
+   * Par time added per extra stop on the way (an errand, a carpool's first drop-off), s. 5 (phase 8, was 3): a real
+   * stop costs slowing down, the stop and a launch; measured with the fast bot (bot.test.ts competent full tip).
+   */
+  parStopSec: 5,
+  /**
+   * Draining tips hold the full tip for this share of par time, then drain (phase 8). Phase 6 held it to par
+   * (a bit too forgiving), phase 7 drained from the first second (a full tip was out of reach). A competent
+   * driver (1.3 × the fastest run) keeps the full tip: tested on the real sim in bot.test.ts.
+   */
+  tipHoldFrac: 0.9,
   /**
    * Objective rides are sized in seconds, not metres (DESIGN §9 v1.0): the driven route is at least the
    * objective's *fastest* seconds × the cab's effective top speed, so the 30 s floor holds at any level.
@@ -92,20 +101,22 @@ export type RidesTuning = typeof ridesTuning;
 /**
  * Tip rules as data (DESIGN §7): one per passenger type; objectives pick one by id. One strategy in
  * src/game/tips.ts reads every optional part. Percentages are of the fare.
- * Phase 7: a draining tip drains steadily from the moment the passenger is aboard and reaches zero at par
- * time + `drainGraceSec` (it used to hold until par and then crash, phone test 2026-12-06).
+ * Phase 8: a draining tip holds in full through a grace period (`tipHoldFrac` × par), then drains steadily to
+ * zero over `drainSec` (phase 6 held to par, then crashed; phase 7 drained from boarding, phone tests).
  */
 export const TIP_RULES = {
-  /** Regular townsfolk: starts at +50 %, drains slowly to zero 20 s after par; arriving at par keeps ~40 %. */
-  regular: { kind: 'regular', startPct: 0.5, drainGraceSec: 20, waitDrainPctPerSec: 0.03 },
-  /** In a hurry (O4): a big tip that drains fast, to zero 8 s after a par set by the cab's own top speed; early = bonus. */
-  hurry: { kind: 'hurry', startPct: 0.8, drainGraceSec: 8, waitDrainPctPerSec: 0.08, parFrac: 0.7, earlyBonusPct: 0.2 },
+  /** Regular townsfolk: +50 %, held through the grace, then a slow drain to zero over 25 s. */
+  regular: { kind: 'regular', startPct: 0.5, drainSec: 25, waitDrainPctPerSec: 0.03 },
+  /** In a hurry (O4): a big tip, a grace from the cab's own top speed, then a fast drain (12 s to zero); early = bonus.
+   *  parFrac 0.6 (phase 8, was 0.7): the fast bot × 1.3 kept the full tip only from 0.6. */
+  hurry: { kind: 'hurry', startPct: 0.8, drainSec: 12, waitDrainPctPerSec: 0.08, parFrac: 0.6, earlyBonusPct: 0.2 },
   /** Thrill seeker (O5): starts small and grows with every second of drifting ("Wheee!"). No time drain. */
   thrill: { kind: 'thrill', startPct: 0.1, waitDrainPctPerSec: 0.03, driftPctPerSec: 0.25, maxPct: 1 },
   /** Careful (O6, grandma's cake): six slices; a real bump, a hard stop from speed or a hard swerve costs one. No time drain. */
   careful: { kind: 'careful', startPct: 0.6, waitDrainPctPerSec: 0.03, slices: 6 },
-  /** VIP (O10): be quick (drains to zero 15 s after a par from the cab's top speed) and stylish (drifts add to it). */
-  vip: { kind: 'vip', startPct: 0.5, drainGraceSec: 15, waitDrainPctPerSec: 0.05, parFrac: 0.6, driftPctPerSec: 0.15, maxPct: 1 },
+  /** VIP (O10): be quick (a grace from the cab's top speed, then 20 s to zero) and stylish (drifts add to it).
+   *  parFrac 0.55 (phase 8, was 0.6): a three-leg finale; the fast bot × 1.3 keeps the full tip. */
+  vip: { kind: 'vip', startPct: 0.5, drainSec: 20, waitDrainPctPerSec: 0.05, parFrac: 0.55, driftPctPerSec: 0.15, maxPct: 1 },
 } as const satisfies Record<string, TipRuleData>;
 
 export type TipRuleId = keyof typeof TIP_RULES;
@@ -114,8 +125,8 @@ export interface TipRuleData {
   /** Passenger type label (HUD styling, docs). */
   kind: string;
   startPct: number;
-  /** Draining tip: from boarding, the starting tip drains linearly to zero at par time + this, s. */
-  drainGraceSec?: number;
+  /** Draining tip: after the hold (`tipHoldFrac` × par) the starting tip drains linearly to zero over this, s. */
+  drainSec?: number;
   /** Drain per second while the driver is out of the cab with the passenger waiting (DESIGN §4). */
   waitDrainPctPerSec: number;
   /** Par time from the cab's own top speed: route ÷ (parFrac × top speed) + grace. */

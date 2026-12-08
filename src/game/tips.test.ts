@@ -42,7 +42,7 @@ function tipCurve(id: keyof typeof TIP_RULES, fare: number, par: number, seconds
 }
 
 describe('draining tip rule (regular passenger)', () => {
-  const rule = makeTipStrategy({ kind: 'regular', startPct: 0.3, drainGraceSec: 10, waitDrainPctPerSec: 0.05 });
+  const rule = makeTipStrategy({ kind: 'regular', startPct: 0.3, drainSec: 20, waitDrainPctPerSec: 0.05 }, 0.9);
 
   it('starts at the start percentage of the fare', () => {
     const s = state(20, 10);
@@ -50,38 +50,46 @@ describe('draining tip rule (regular passenger)', () => {
     expect(s.tip).toBeCloseTo(6);
   });
 
-  it('drains steadily from boarding, reaching zero at par + grace (phase 7: no hold-then-crash)', () => {
+  it('holds the full tip through the grace (0.9 × par), then drains steadily to zero (phase 8)', () => {
     const s = state(20, 10);
     rule.start(s);
-    s.elapsed = 1;
+    expect(s.holdTime).toBeCloseTo(9);
+    for (let t = 1; t <= 9; t++) {
+      s.elapsed = t;
+      rule.update(s, 1, CALM);
+    }
+    // Nothing lost in the grace: a full tip for a driver who makes it.
+    expect(s.tip).toBeCloseTo(6);
+    // Then 6 over 20 s: 0.3 per second.
+    s.elapsed = 10;
     rule.update(s, 1, CALM);
-    // 6 over 20 s: 0.3 per second, from the first second.
     expect(s.tip).toBeCloseTo(6 - 0.3);
-    for (let t = 2; t <= 10; t++) rule.update(s, 1, CALM);
-    expect(s.tip).toBeCloseTo(3);
-    for (let t = 11; t <= 20; t++) rule.update(s, 1, CALM);
+    for (let t = 11; t <= 29; t++) {
+      s.elapsed = t;
+      rule.update(s, 1, CALM);
+    }
     expect(s.tip).toBeCloseTo(0);
   });
 
-  it('a slow driver sees every draining rule fall steadily and visibly, never hold then crash', () => {
+  it('every draining rule: full through the grace, then a steady, visible drain to zero (no cliff, no plateau)', () => {
     for (const id of ['regular', 'hurry', 'vip'] as const) {
       const d = TIP_RULES[id];
       const par = 30;
-      const end = par + d.drainGraceSec;
-      // Twice as slow as par: the whole ride is watched.
-      const curve = tipCurve(id, 30, par, par * 2);
+      const hold = par * ridesTuning.tipHoldFrac;
+      // Grace slightly shorter than phase 6's (which held to par), but a real one.
+      expect(ridesTuning.tipHoldFrac).toBeGreaterThanOrEqual(0.8);
+      expect(ridesTuning.tipHoldFrac).toBeLessThan(1);
+      const curve = tipCurve(id, 30, par, Math.ceil(hold + d.drainSec + 5));
       const start = curve[0] ?? 0;
       for (let t = 1; t < curve.length; t++) {
         const prev = curve[t - 1] ?? 0;
         const now = curve[t] ?? 0;
-        if (t <= end) {
-          // Every second until zero loses the same visible share (no plateau, no cliff).
-          expect(prev - now, `${id} second ${t}`).toBeCloseTo(start / end, 5);
-          expect((prev - now) / start, `${id} second ${t}: visible`).toBeGreaterThan(0.01);
-        } else expect(now, `${id} after par + grace`).toBe(0);
+        if (t <= Math.floor(hold)) expect(now, `${id} second ${t}: held`).toBeCloseTo(start, 5);
+        else if (t >= Math.ceil(hold) + 1 && t <= hold + d.drainSec) {
+          expect(prev - now, `${id} second ${t}`).toBeCloseTo(start / d.drainSec, 5);
+          expect((prev - now) / start, `${id} second ${t}: visible`).toBeGreaterThan(0.03);
+        } else if (t >= hold + d.drainSec + 1) expect(now, `${id} after the drain`).toBe(0);
       }
-      // Half the starting tip is gone at the midpoint between boarding and zero.
-      expect(curve[Math.round(end / 2)] ?? 0).toBeCloseTo(start / 2, 0);
     }
   });
 
@@ -128,9 +136,11 @@ describe('passenger tip rules (DESIGN §7: O4 hurry, O5 thrill, O6 careful, O10 
     expect(s.tip).toBeCloseTo(20 * hurry.startPct);
     s.elapsed = 9;
     expect(rule.bonus(s)).toBeCloseTo(20 * hurry.earlyBonusPct);
-    s.elapsed = 12;
+    // Held through the grace (0.9 × par = 9 s), then 1 s of drain.
+    s.elapsed = 10;
     rule.update(s, 1, CALM);
-    expect(s.tip).toBeCloseTo(20 * hurry.startPct * (1 - 1 / (10 + hurry.drainGraceSec)));
+    expect(s.tip).toBeCloseTo(20 * hurry.startPct * (1 - 1 / hurry.drainSec));
+    s.elapsed = 12;
     expect(rule.bonus(s)).toBe(0);
   });
 
@@ -196,6 +206,7 @@ describe('passenger tip rules (DESIGN §7: O4 hurry, O5 thrill, O6 careful, O10 
     const s = state(40, 30);
     rule.start(s);
     expect(s.slices).toBe(0);
+    s.elapsed = 30;
     const t0 = s.tip;
     rule.update(s, 1, CALM);
     expect(s.tip).toBeLessThan(t0);

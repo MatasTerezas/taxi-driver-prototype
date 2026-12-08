@@ -202,8 +202,8 @@ export class RideHud {
       if (fill !== this.shownFill) {
         this.shownFill = fill;
         this.tipFill.style.transform = `scaleX(${fill / 100})`;
-        // The bar shrinks from the start (steady drain); red once past par, or while the driver is out.
-        this.pill.classList.toggle('draining', (s.drainRate > 0 && s.elapsed > s.parTime) || !s.driverAboard);
+        // Full through the grace; red once it drains (phase 8), or while the driver is out.
+        this.pill.classList.toggle('draining', (s.drainRate > 0 && s.elapsed > s.holdTime && s.tip > 0) || !s.driverAboard);
       }
     }
 
