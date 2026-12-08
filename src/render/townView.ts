@@ -1,15 +1,8 @@
 import * as THREE from 'three';
 import { palette } from '../config/render';
 import { TOWN_LOOK } from '../config/town';
+import { hash2 as hash } from '../core/hash';
 import type { TownGrid } from '../world/townGrid';
-
-/** Deterministic 0–1 hash per tile, so the greybox looks the same on every load. */
-function hash(a: number, b: number, salt = 0): number {
-  let h = (a * 374761393 + b * 668265263 + salt * 2147483647) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
 
 interface BoxSpec {
   x: number;
@@ -30,9 +23,12 @@ interface TreeSpec {
 
 /**
  * Builds the greybox town from the grid (DESIGN §13). Draw calls stay flat: every box is one
- * instance of a single InstancedMesh, trees are two more. Real kit assets replace these later.
+ * instance of a single InstancedMesh, trees are two more.
+ * `kit` (phase 8): only the base the kit pieces sit on (ground, sidewalk slabs, park, plaza, garage pad and
+ * building, water); roads, houses and trees then come from the kit (`KitTownView`). Without it this is the
+ * full greybox, which is also the fallback when the kit can't load (DESIGN §10).
  */
-export function buildTownView(grid: TownGrid): THREE.Group {
+export function buildTownView(grid: TownGrid, kit = false): THREE.Group {
   const group = new THREE.Group();
   group.name = 'town';
   const ts = grid.tileSize;
@@ -48,12 +44,15 @@ export function buildTownView(grid: TownGrid): THREE.Group {
   ground.position.y = L.groundY;
   group.add(ground);
 
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(grid.width, grid.depth),
-    new THREE.MeshLambertMaterial({ color: palette.asphalt }),
-  );
-  road.rotation.x = -Math.PI / 2;
-  group.add(road);
+  // The kit's road tiles replace the road plane (they'd z-fight 5 mm above it).
+  if (!kit) {
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(grid.width, grid.depth),
+      new THREE.MeshLambertMaterial({ color: palette.asphalt }),
+    );
+    road.rotation.x = -Math.PI / 2;
+    group.add(road);
+  }
 
   // Open water south of the harbour edge. Water sits a clear step above the road plane (which spans the whole
   // grid, harbour row included): level with it, the two z-fought and shimmered while the camera moved.
@@ -78,7 +77,7 @@ export function buildTownView(grid: TownGrid): THREE.Group {
       const h0 = hash(col, row);
       switch (rule.kind) {
         case 'road':
-          addLaneDashes(grid, col, row, cx, cz, boxes);
+          if (!kit) addLaneDashes(grid, col, row, cx, cz, boxes);
           break;
         case 'plaza':
           boxes.push({ x: cx, y: 0, z: cz, sx: ts, sy: 0.02, sz: ts, color: palette.sidewalk });
@@ -92,6 +91,7 @@ export function buildTownView(grid: TownGrid): THREE.Group {
           const inset = rule.footInset ?? 0;
           const size = ts - inset * 2;
           const isGarage = rule.kind === 'garage';
+          if (kit && !isGarage) break; // a kit house stands on the slab
           const height = isGarage ? L.garageHeight : L.buildingMinHeight + h0 * (L.buildingMaxHeight - L.buildingMinHeight);
           const colors = palette.buildings;
           const color = isGarage ? palette.garage : (colors[Math.floor(hash(col, row, 1) * colors.length)] ?? palette.sidewalk);
@@ -113,7 +113,7 @@ export function buildTownView(grid: TownGrid): THREE.Group {
         case 'park':
           boxes.push({ x: cx, y: 0, z: cz, sx: ts, sy: 0.05, sz: ts, color: palette.parkGrass });
           addHedges(grid, col, row, cx, cz, boxes);
-          for (let i = 0; i < L.treesPerParkTile; i++) {
+          for (let i = 0; i < (kit ? 0 : L.treesPerParkTile); i++) {
             trees.push({
               x: cx + (hash(col, row, 3 + i) - 0.5) * ts * 0.6,
               z: cz + (hash(col, row, 7 + i) - 0.5) * ts * 0.6,
@@ -124,7 +124,7 @@ export function buildTownView(grid: TownGrid): THREE.Group {
           break;
         case 'trees':
           boxes.push({ x: cx, y: 0, z: cz, sx: ts, sy: 0.05, sz: ts, color: palette.grass });
-          for (let i = 0; i < L.treesPerEdgeTile; i++) {
+          for (let i = 0; i < (kit ? 0 : L.treesPerEdgeTile); i++) {
             trees.push({
               x: cx + (hash(col, row, 3 + i) - 0.5) * ts * 0.8,
               z: cz + (hash(col, row, 7 + i) - 0.5) * ts * 0.8,
@@ -148,7 +148,7 @@ export function buildTownView(grid: TownGrid): THREE.Group {
   }
 
   group.add(makeBoxes(boxes));
-  group.add(...makeTrees(trees));
+  if (trees.length) group.add(...makeTrees(trees));
   return group;
 }
 

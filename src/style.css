@@ -49,6 +49,27 @@ body {
   display: none !important;
 }
 
+/* Town kit preload bar (phase 8): small, centred low, gone before the intro. */
+#loading {
+  position: absolute;
+  left: 50%;
+  bottom: 18%;
+  width: 36%;
+  height: 8px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.45);
+  overflow: hidden;
+}
+
+#loading-fill {
+  width: 8%;
+  height: 100%;
+  border-radius: 4px;
+  background: #ffc83a;
+  transition: width 0.15s;
+}
+
 .hud-btn {
   position: absolute;
   pointer-events: auto;

@@ -11,6 +11,7 @@ import { FREE_ROAM_CARD } from './config/objectives';
 import { trafficTuning } from './config/traffic';
 import { cakeTuning, garageSignTuning, hudTuning, objectiveViewTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
+import { townArt } from './config/townArt';
 import { FixedLoop } from './core/loop';
 import { clamp, clamp01, lerp } from './core/math';
 import { Game } from './game/game';
@@ -32,6 +33,7 @@ import { Smoke } from './render/smoke';
 import { Stage } from './render/stage';
 import { TireMarks } from './render/tireMarks';
 import { TrafficView } from './render/trafficView';
+import { KitTownView } from './render/kitTownView';
 import { buildTownView } from './render/townView';
 import { WalkerView } from './render/walkerView';
 import { EdgeArrows } from './ui/edgeArrows';
@@ -41,6 +43,7 @@ import { ObjectiveHud } from './ui/objectiveHud';
 import { RideHud } from './ui/rideHud';
 import { ShopPanel, type ShopItem } from './ui/shopPanel';
 import { TileCollisionWorld } from './world/collision';
+import { dressTown } from './world/townDressing';
 import { TownGrid } from './world/townGrid';
 
 const frame = el('frame');
@@ -99,8 +102,46 @@ import('./render/cabModel')
     (parts) => carView.useModel(parts),
     (err: unknown) => console.warn('[cab] Blender model unavailable, keeping the placeholder:', err),
   );
+// The town (phase 8): the kit is preloaded before the intro starts (the 15 s first-input budget counts load
+// time, DESIGN §8), with a small loading bar. If it fails or takes longer than `loadTimeoutSec`, the greybox
+// town is used instead and a late kit is ignored, so the town never pops mid-game (DESIGN §10).
+const townRoot = new THREE.Group();
+let kitTown: KitTownView | null = null;
+const loadingBar = el('loading');
+const loadingFill = el('loading-fill');
+const townReady = new Promise<void>((resolve) => {
+  let settled = false;
+  const useGreybox = (why: unknown): void => {
+    if (settled) return;
+    settled = true;
+    console.warn('[town] kit unavailable, using the greybox town:', why);
+    townRoot.add(buildTownView(grid));
+    resolve();
+  };
+  const timer = setTimeout(() => useGreybox(`timeout after ${townArt.loadTimeoutSec} s`), townArt.loadTimeoutSec * 1000);
+  import('./render/townKit')
+    .then(({ loadTownKit }) =>
+      loadTownKit(`${import.meta.env.BASE_URL}${townArt.url}`, (frac) => {
+        loadingFill.style.width = `${Math.round(frac * 100)}%`;
+      }),
+    )
+    .then(
+      (pieces) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        kitTown = new KitTownView(grid, pieces, dressTown(grid));
+        townRoot.add(kitTown.root);
+        resolve();
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        useGreybox(err);
+      },
+    );
+});
 stage.scene.add(
-  buildTownView(grid),
+  townRoot,
   garageView.root,
   objectiveView.root,
   tireMarks.mesh,
@@ -384,6 +425,7 @@ const loop = new FixedLoop({
     rig.update(camTarget, frameDt);
     stage.setFocusDistance(rig.distance);
     stage.camera.updateMatrixWorld();
+    kitTown?.update(stage.camera);
 
     // Ride visuals need the camera of this frame (billboards, projection).
     const cabX = lerp(car.prevX, car.x, alpha);
@@ -488,7 +530,10 @@ function handleObjectiveEvents(): void {
 }
 
 checkOrientation();
-loop.start();
+void townReady.then(() => {
+  loadingBar.classList.add('hidden');
+  loop.start();
+});
 
 if (new URLSearchParams(location.search).has('debug')) {
   void import('./debug/debug').then(({ startDebug }) => {

@@ -62,6 +62,11 @@ export const palette = {
   garagePad: 0xf2b632,
   garage: 0xe07b54,
   buildings: [0xf4c7a1, 0xf6e2b3, 0xc9e2d0, 0xbcd6ee, 0xf2b8b8, 0xe8d3f0, 0xfbe0c4],
+  /**
+   * Kit house roofs (phase 8), one per house. Muted, mid saturation and clear of the gameplay signals (cab
+   * yellow, route cyan, drop-off green, errand orange), so those stay the brightest things on screen.
+   */
+  roofs: [0xd98c8c, 0xc98466, 0x7f9cc7, 0xa890cf, 0x6fa6a0, 0xb88a6e, 0xc7a27c],
   cabBody: 0xffc83a,
   cabCabin: 0xfff3c4,
   cabTrim: 0x3a3a48,
