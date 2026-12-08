@@ -29,3 +29,6 @@ Thumbs.db
 
 # Raw Blender exports (rebuilt from art/*.blend; optimized copies live in public/assets)
 art/*.raw.glb
+
+# Downloaded CC0 kit zips and their unpacked files (rebuilt into public/assets/town.glb by art/town_build.py)
+art/kits/
