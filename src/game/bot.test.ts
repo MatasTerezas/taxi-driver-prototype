@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OBJECTIVES, objectiveTiming } from '../config/objectives';
-import { ridesTuning } from '../config/rides';
-import { PAINTS, UPGRADE_IDS } from '../config/shop';
+import { ridesTuning, TIP_RULES, type TipRuleData } from '../config/rides';
+import { PAINTS, shopTuning, UPGRADE_IDS, type UpgradeId } from '../config/shop';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from '../config/town';
 import type { InputState } from '../input/input';
 import { TileCollisionWorld } from '../world/collision';
 import { TownGrid } from '../world/townGrid';
 import { competentSec } from './floor';
 import { Game } from './game';
+import { upgradePrice } from './garage';
 
 /**
  * Scripted headless bot runs (R4, DESIGN §9 timing safety): each ride objective played start to finish by a
@@ -56,6 +57,8 @@ class Bot {
   private wait = 0;
   private wasStopped = true;
   private shopTime = 0;
+  /** O3 gate: on the straight south of the gate, heading north through it. */
+  private gateRunUp = false;
   readonly input: InputState = { dirX: 0, dirZ: 1, magnitude: 0, brake: false, exit: false };
 
   constructor(
@@ -72,6 +75,13 @@ class Bot {
     const inp = this.input;
     inp.magnitude = 0;
     inp.exit = false;
+    const obj = g.objectives;
+    const step = obj.stepData;
+    if (step?.kind === 'glide' || step?.kind === 'card') return;
+    if (g.mode === 'foot') {
+      this.walk();
+      return;
+    }
     if (g.mode !== 'drive') return;
     // The shop (O7): browse, buy the cheapest thing on offer, leave.
     if (g.shop.open) {
@@ -80,7 +90,17 @@ class Bot {
       return;
     }
     this.shopTime = 0;
-    const step = g.objectives.stepData;
+    // O2: the chevrons lead to the park kerb by the owner; stop there and get out.
+    if (step?.kind === 'reachOwner' && !obj.owner.happy && obj.guideKind === 'park') {
+      const gd = obj.guide;
+      this.go(gd.target, gd.endX, gd.endZ, 3);
+      if (g.car.canExit && Math.hypot(gd.endX - g.car.x, gd.endZ - g.car.z) <= 3.5) inp.exit = true;
+      return;
+    }
+    if (step?.kind === 'gate') {
+      this.gate();
+      return;
+    }
     if (step?.kind === 'buy') {
       const pad = this.padTile();
       this.go(pad, g.grid.centerX(g.graph.colOf(pad)), g.grid.centerZ(g.graph.rowOf(pad)), 2.5);
@@ -185,6 +205,41 @@ class Bot {
     }
   }
 
+  /** On foot: to the scarf owner (O2), else back to the cab's door (the ring fills while standing there). */
+  private walk(): void {
+    const g = this.g;
+    const o = g.objectives.owner;
+    const toOwner = g.objectives.stepData?.kind === 'reachOwner' && o.active && !o.happy;
+    const tx = toOwner ? o.x : g.doorX;
+    const tz = toOwner ? o.z : g.doorZ;
+    const dx = tx - g.walker.x;
+    const dz = tz - g.walker.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.6) return;
+    this.input.dirX = dx / d;
+    this.input.dirZ = dz / d;
+    this.input.magnitude = Math.min(1, this.s.stick + 0.3);
+  }
+
+  /** O3: a straight run north through the gate from the crossing four rows south of it (a real run-up). */
+  private gate(): void {
+    const g = this.g;
+    const r = g.objectives;
+    const col = g.grid.colAt(r.gateX);
+    const startRow = g.grid.rowAt(r.gateZ) + 4;
+    const row = g.grid.rowAt(g.car.z);
+    if (!this.gateRunUp && g.grid.colAt(g.car.x) === col && row >= startRow) this.gateRunUp = true;
+    if (!this.gateRunUp) {
+      const x = g.grid.centerX(col);
+      const z = g.grid.centerZ(startRow);
+      this.go(g.graph.index(col, startRow), x, z, 4);
+      if (Math.hypot(x - g.car.x, z - g.car.z) <= 4) this.gateRunUp = true;
+      return;
+    }
+    this.go(g.graph.index(col, 1), g.grid.centerX(col), g.grid.centerZ(1), -1);
+    if (row <= 1) this.gateRunUp = false;
+  }
+
   private shop(): void {
     const g = this.g;
     // O7 asks for a colour: that first (a player follows the hint).
@@ -215,6 +270,10 @@ interface RunResult {
   assist: boolean;
   rides: number;
   earned: number;
+  /** The first ride: its time aboard (boarding to payout), the full-tip hold, and its tip rule. */
+  rideSec: number;
+  holdSec: number;
+  rule: string;
 }
 
 function play(id: string, profile: Profile, seed: number): RunResult {
@@ -234,9 +293,17 @@ function play(id: string, profile: Profile, seed: number): RunResult {
   const bot = new Bot(g, style);
   const rides0 = g.rides.wallet.ridesDone;
   const earned0 = g.rides.wallet.earned;
+  let rideSec = -1;
+  let holdSec = 0;
+  let rule = '';
   for (let i = 0; i < 100 / DT && r.index === index; i++) {
     bot.step();
     g.step(bot.input, DT);
+    if (g.rides.phase === 'riding' && g.rides.wallet.ridesDone === rides0) {
+      rideSec = g.rides.tip.elapsed;
+      holdSec = g.rides.tip.holdTime;
+      rule = g.rides.rule;
+    }
     g.consumeEvents();
     g.rides.consumeEvents();
     r.consumeEvents();
@@ -250,6 +317,9 @@ function play(id: string, profile: Profile, seed: number): RunResult {
     assist: row?.assist ?? false,
     rides: g.rides.wallet.ridesDone - rides0,
     earned: g.rides.wallet.earned - earned0,
+    rideSec,
+    holdSec,
+    rule,
   };
 }
 
@@ -291,6 +361,11 @@ describe('bot runs (R4, phase 7): fast, human and slow play per ride objective, 
           // The floor: a competent player (1.3 × the perfect run) and every real profile take ≥ 30 s.
           const t = profile.name === 'fast' ? competentSec(res.active, objectiveTiming) : res.active;
           expect(t, label).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
+          // Phase 8: a competent driver (1.3 × the fastest ride) keeps the full tip of a draining rule.
+          const d: TipRuleData | undefined = res.rule ? TIP_RULES[res.rule as keyof typeof TIP_RULES] : undefined;
+          if (profile.name === 'fast' && d?.drainSec !== undefined && res.rideSec > 0) {
+            expect(competentSec(res.rideSec, objectiveTiming), `${label}: competent ride keeps the full tip (hold ${res.holdSec.toFixed(1)} s)`).toBeLessThanOrEqual(res.holdSec);
+          }
         }
       }, 60_000);
     }
@@ -298,6 +373,7 @@ describe('bot runs (R4, phase 7): fast, human and slow play per ride objective, 
 
   it('report', () => {
     const lines: string[] = [];
+    const holds: string[] = [];
     let humanTotal = 0;
     for (const id of RIDE_OBJECTIVES) {
       const cells = PROFILES.map((p) => {
@@ -306,6 +382,10 @@ describe('bot runs (R4, phase 7): fast, human and slow play per ride objective, 
         const mean = t.reduce((a, b) => a + b, 0) / Math.max(1, t.length);
         if (p.name === 'human') humanTotal += mean;
         const flags = runs.some((x) => x.assist) ? '*' : ' ';
+        if (p.name === 'fast') {
+          const ride = runs.filter((x) => x.rideSec > 0);
+          if (ride.length) holds.push(`${id} ${ride.map((x) => `${(x.rideSec * objectiveTiming.competentFactor).toFixed(0)}/${x.holdSec.toFixed(0)}`).join(' ')}`);
+        }
         return `${p.name} ${mean.toFixed(1).padStart(5)} (${Math.min(...t).toFixed(0)}–${Math.max(...t).toFixed(0)})${flags}`;
       });
       // A real player from the fast run: ×1.25 matched the phone test on O1 (44.3 s), whose data is unchanged.
@@ -314,7 +394,7 @@ describe('bot runs (R4, phase 7): fast, human and slow play per ride objective, 
       const data = OBJECTIVES.find((o) => o.id === id);
       lines.push(`${id.padEnd(4)} ${cells.join('  ')}  player~${player.toFixed(0)} [${data?.rangeSec.join('–') ?? ''}]`);
     }
-    console.log(`bot runs, mean (min–max) of ${SEEDS.length} seeds, * = an assist fired:\n${lines.join('\n')}\nhuman total, ride objectives: ${humanTotal.toFixed(0)} s`);
+    console.log(`bot runs, mean (min–max) of ${SEEDS.length} seeds, * = an assist fired:\n${lines.join('\n')}\nhuman total, ride objectives: ${humanTotal.toFixed(0)} s\ncompetent ride s / full-tip hold s (fast × ${objectiveTiming.competentFactor}): ${holds.join(' · ')}`);
     expect(results.length).toBe(RIDE_OBJECTIVES.length * PROFILES.length * SEEDS.length);
   });
 });
@@ -356,3 +436,83 @@ describe('cake calibration (DESIGN §9 O6, phase 7): the real sim at the O6 tier
   });
 });
 
+
+/** Instant spending at the garage (story runs): the cheapest level on sale while affordable, as the goal pill suggests. */
+function spendAll(g: Game): void {
+  for (;;) {
+    let best: UpgradeId | null = null;
+    let price = Infinity;
+    for (const id of UPGRADE_IDS) {
+      const p = g.garage.nextPrice(id);
+      if (p >= 0 && p < price) {
+        price = p;
+        best = id;
+      }
+    }
+    if (!best || g.buyUpgrade(best) !== 'bought') return;
+  }
+}
+
+interface StoryResult {
+  profile: string;
+  rows: { id: string; active: number; graceful: boolean }[];
+  total: number;
+  /** Levels when the last objective ended, and what bringing every upgrade to Lv4 would still cost then. */
+  levels: string;
+  toLv4: number;
+  money: number;
+}
+
+/**
+ * The whole story on one save (phase 8): intro → O10 by the bot, spending at each objective start whatever the
+ * garage sells (cheapest first). Answers: is the money enough to reach Lv4 on every upgrade by the end of
+ * the story, and how long is the whole game for each profile.
+ */
+function story(profile: Profile, seed: number): StoryResult {
+  vi.spyOn(Math, 'random').mockImplementation(mulberry32(seed));
+  const grid = new TownGrid(TOWN_MAP, TILE_RULES, TILE_SIZE);
+  const g = new Game(grid, new TileCollisionWorld(grid));
+  const r = g.objectives;
+  r.start(0);
+  const bot = new Bot(g, profile.style);
+  let index = r.index;
+  for (let i = 0; i < 25 * 60 / DT && r.index < OBJECTIVES.length; i++) {
+    bot.step();
+    g.step(bot.input, DT);
+    if (r.index !== index) {
+      index = r.index;
+      if (r.index < OBJECTIVES.length) spendAll(g);
+    }
+    g.consumeEvents();
+    g.rides.consumeEvents();
+    r.consumeEvents();
+  }
+  // What Lv4 everywhere still costs when the story ends (Lv5 is the post-game goal).
+  let toLv4 = 0;
+  for (const id of UPGRADE_IDS) for (let lv = g.garage.level(id) + 1; lv <= 4; lv++) toLv4 += upgradePrice(id, lv, ridesTuning, shopTuning);
+  const rows = r.log.run.rows.map((x) => ({ id: x.id, active: x.active, graceful: x.graceful }));
+  return {
+    profile: profile.name,
+    rows,
+    total: rows.reduce((a, x) => a + x.active, 0),
+    levels: UPGRADE_IDS.map((id) => `${id} ${g.garage.level(id)}`).join(', '),
+    toLv4,
+    money: g.rides.wallet.money,
+  };
+}
+
+describe('story runs (phase 8): the whole game on one save, intro → O10', () => {
+  for (const profile of PROFILES) {
+    it(`${profile.name}: finishes every objective, and the story pays for Lv4 on every upgrade`, () => {
+      const res = story(profile, 4242);
+      const fmt = (sec: number): string => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+      console.log(
+        `story ${profile.name}: total ${fmt(res.total)} (${res.total.toFixed(0)} s) · ${res.rows.map((x) => `${x.id} ${x.active.toFixed(0)}${x.graceful ? '!' : ''}`).join(' ')} · levels ${res.levels} · $${res.money} left, Lv4 needs $${res.toLv4}`,
+      );
+      expect(res.rows.map((x) => x.id)).toEqual(OBJECTIVES.map((o) => o.id));
+      // O3 (and the rest) never needs the 90 s rescue for the fast player.
+      if (profile.name === 'fast') expect(res.rows.filter((x) => x.graceful).map((x) => x.id)).toEqual([]);
+      expect(res.money, `${profile.name}: money left vs Lv4 still to buy`).toBeGreaterThanOrEqual(res.toLv4);
+    }, 240_000);
+  }
+});
