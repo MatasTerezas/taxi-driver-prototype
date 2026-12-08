@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v1.2 · 2026-12-07 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"). Decisions: §15; changes: Changelog.
+> v1.3 · 2026-12-08 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -156,17 +156,19 @@ In order of impact:
 
 **Fare:** a base amount plus distance along the route, roughly $10–25 per ride at this town's scale. Built: $6 + $0.05 per metre of road route; free-roam rides are 120–320 m, so $12–22 (values in `src/config/rides.ts`).
 
-**Par time** (used by draining tips) = route length ÷ 8 m/s + 4 s, + 3 s per extra stop (errand or second drop-off; v1.2). The tip rule is data (`TIP_RULES`): objectives swap it by id.
+**Par time** (used by draining tips) = route length ÷ 8 m/s + 4 s, + 5 s per extra stop (errand or second drop-off; v1.3, was 3). The tip rule is data (`TIP_RULES`): objectives swap it by id.
 
-**Tip:** a live meter in the HUD during the ride. Each passenger type rewards a different driving style:
+**Tip:** a live meter in the HUD during the ride. Each passenger type rewards a different driving style.
+
+**Draining tips (v1.3):** the full tip is **held through a grace** of 0.9 × par (`tipHoldFrac`), then drains **linearly to zero over `drainSec`**; the pill turns red only while draining or while the driver is out. Phase 6 held it to par (too forgiving), phase 7 drained from boarding (a full tip was out of reach). A competent driver (1.3 × the fastest bot ride) keeps the full tip on every draining ride: tested on the real sim (`bot.test.ts`).
 
 | Passenger type | Look | Tip rule | First seen |
 |---|---|---|---|
-| Regular | Casual townsfolk | Starts at +50%; drains steadily from boarding to zero at par + 20 s (v1.2) | Intro, O1 |
-| In a hurry | Groom | Starts at +80%; drains steadily to zero at par + 8 s (par 70%); +20% early bonus | O4 |
+| Regular | Casual townsfolk | Starts at +50%; held through the grace, then drains to zero over 25 s (v1.3) | Intro, O1 |
+| In a hurry | Groom | Starts at +80%; par at 60% of top speed (v1.3), held through the grace, then zero over 12 s; +20% early bonus | O4 |
 | Thrill seeker | Sunglasses | Grows with drift time (and near misses, *could*) | O5 |
 | Careful | Grandma with a cake | Starts at +60%; a real bump, a hard stop from speed or a hard swerve costs a slice (v1.2 calibrated) | O6 |
-| VIP | Top hat | Speed + style: drains to zero at par + 15 s (par 60%), +15% of the fare per drift second; no cake (v1.2) | O10 |
+| VIP | Top hat | Speed + style: par at 55% of top speed (v1.3), held through the grace, then zero over 20 s; +15% of the fare per drift second; no cake | O10 |
 
 **Upgrades** are bought at the **garage**, a landmark near the start. Three upgrades, **Lv0–Lv5** each. All values are data in `src/config/shop.ts` (`upgradeTuning`, live in ?debug). The base car (`src/config/car.ts`) is Lv0; every stat has an absolute Lv5 target and moves toward it along `(level / 5)^curve` (1 = equal steps). **Phase 5 rebase:** Lv0 = the old Lv1, Lv5 exactly as before, Lv1–Lv4 in equal steps between (all curves 1; tested).
 
@@ -191,6 +193,7 @@ In order of impact:
 
 - **Felt, not just a number (Vitest):** every Engine level adds ≥ 8 km/h; every Turbo level reaches full speed ≥ 0.25 s sooner; every Tires level corners tighter at the cab's own top speed (Engine Lv0, 3 and 5). The panel shows "now → next" numbers from the live tuning: top km/h, seconds to full speed, % tighter turns (simulated with the real controller) and drift boost.
 - **Panel:** each row shows its level as pips (●●●○○ out of 5), MAX when done.
+- **v1.3 (phase 8): Lv4 in the story.** Tiers: closed until O3, Lv1 in O3–O4, Lv2 in O5–O6, Lv3 + paint in O7–O8, **Lv4 in O9–O10**, Lv5 after O10 (the post-game goal). The story bot spends at each objective start and owns Lv4 on all three by the end of O10 on every profile (§9 "Phase 8"); the pacing test checks the same from data. **O3 coupon:** a specific Engine Lv1; while it is unused the shop sells nothing else (`GarageAccess.only`).
 - **v1.2 (phase 7): prices $20 / $30 / $35 / $50 / $65** (`priceLv1Rides` 1, `priceGrowth` 1.3), with **level tiers** (§9 "Phase 7"): the garage is closed until O3, Lv1 is the cap in O3–O4, Lv2 in O5–O6, Lv3 + paint in O7–O10, Lv5 in free roam. Each tier is affordable before the next opens (tested); Lv4–Lv5 stay a free-roam goal. The older lines below are history.
 - **Prices rise gently, scale from fares:** level n costs `priceLv1Rides × priceGrowth^(n−1)` typical rides (fare at mid ride length + the regular tip's start ≈ $22), rounded to $5. **v1.0 (user, phase 6):** 1.15 rides × 1.15 → **$25 / $30 / $35 / $40 / $45**, the same curve for all three (was $40–60). Paint = 1 ride = $20. Changing the fare formula moves every price with it.
 - **Pacing (v1.0 target, locked by tests):** maxing all 15 levels plus one paint costs $545 = **~25 typical rides** (target ~24; all four paints would be ~28). The objectives' own income (their ~12–13 rides, sized from the data, plus coins, the O2 reward and objective bonuses) and the O3 coupon buy **most of the levels** cheapest-first (test range 10–13 of 15), leaving a few for free roam. Lv1 ($25) stays above what the intro can pay (~$21), so O1 runs at Lv0 (its floor relies on it, `objectives.test.ts`).
@@ -251,14 +254,14 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
 |---|---|---|---|---|---|
 | O1 | **Find a Fare** | 45 s (35–60) | **Searching:** hail icons, edge arrows, choosing a passenger | First free choice; open search | 1 ride delivered |
 | O2 | **Lost & Found** | 40 s (30–50) | **Exit when stopped**, walking, getting back in (the ring again) | On-foot segment, no ride. A **"back to cab" arrow** shows once the scarf is handed over; **Call cab** appears after ~10 s away from the cab | The O1 passenger's forgotten scarf is walked into the car-free park to its owner; you're back in the cab |
-| O3 | **First Upgrade** | 45 s (35–55) | **Spending:** drive to the garage, buy Engine Lv1 (coupon), try it on a straight through the test-drive gate | Shop, then an immediate "feel the difference" moment | Upgrade bought and the test-drive gate passed |
+| O3 | **First Upgrade** | 45 s (35–55) | **Spending:** a test drive through the gate first (baseline), then the garage opens with a free Engine Lv1, then beat the baseline (v1.3) | Shop, then an immediate "feel the difference" moment | Upgrade bought and the test-drive gate passed |
 | O4 | **Late for the Wedding** | 60 s (45–75) | **Tips = speed:** a steadily draining tip meter, par time; a stop at the jeweller for the rings (v1.2) | First time pressure | Delivered (tip scales with time; no fail) |
 | O5 | **Thrill Seeker** | 55 s (45–70) | **Drifting** (and the drift boost): the passenger tips per drift second ("Wheee!"). A one-time hint introduces the **Brake/handbrake** button. | Style/skill; a route full of corners | Delivered |
-| O6 | **Handle With Care** | 60 s (45–75) | **Smooth driving:** bumps and hard brakes cost tip; a bit more traffic | Opposite of O4/O5: slow and gentle. A **wobbling cake box** on the back seat shows every rough move (see below) | Delivered |
+| O6 | **Handle With Care** | 60 s (45–75) | **Smooth driving:** bumps and hard brakes cost tip; a bit more traffic; a balloon stop on the way (v1.3) | Opposite of O4/O5: slow and gentle. A **wobbling cake box** on the back seat shows every rough move (see below) | Delivered |
 | O7 | **Make It Yours** | 55 s (40–70, v1.2) | **Self-expression:** paint unlocks here; repaint the cab (v1.2: a colour is the goal) | Agency, self-expression (paint the cab), then a short **showcase drive** along the seafront road to a photo spot | Purchase made and showcase drive finished |
 | O8 | **Rush Hour** | 90 s (fixed) | **Loop efficiency:** chain fares; passengers spawn close; a streak multiplier on tips | Score attack, time-boxed | The 90 s timer ends (goal $60; bonus scales, never fails) |
 | O9 | **Carpool** | 60 s (45–75, v1.2) | **Multi-stop routing:** two friends waiting together, two destinations, you pick the order | Planning / decision | Both dropped off |
-| O10 | **The Big Fare** | 75 s (60–90) | **Mastery check:** a VIP with two errands (florist, gift shop), then the harbour at sunset; tip for speed and drift style (v1.2) | Spectacle: new area, sunset light, finale confetti | Delivered → end-of-shift summary → free roam |
+| O10 | **The Big Fare** | 70 s (45–90, v1.3) | **Mastery check:** a VIP with two errands (florist, gift shop), then the harbour at sunset; tip for speed and drift style (v1.2) | Spectacle: new area, sunset light, finale confetti | Delivered → end-of-shift summary → free roam |
 
 O10's target moved from 90 s to 75 s, so a first-time player finishes the finale themselves instead of reaching the 90 s buzzer.
 
@@ -286,7 +289,7 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 |---|---|
 | O1 | The nearest waiting passenger walks to the curb ahead of the cab; their edge arrow pulses. |
 | O2 | The scarf owner walks toward the player; the cab arrow pulses (Call cab is already available). |
-| O3 | Garage and gate arrows pulse; the shop highlights the coupon purchase. |
+| O3 | Garage and gate arrows pulse; the shop highlights the free Engine Lv1. Graceful end: the coupon's upgrade is installed (whatever is owned; v1.3). |
 | O4 | "Sorted by phone. Straight there!": the remaining errand drops, the route goes straight to the drop-off, and the zone grows (v1.2). |
 | O5 | The Brake hint repeats: "Hold BRAKE in the turn" (v1.1: corner highlights cut). |
 | O6 | The cake box stops losing slices (wobble stays visible); the drop-off zone grows. |
@@ -331,7 +334,26 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - **VIP (O10):** no cake; drain + drift bonus, "💨 +" in the pill while drifting; toast "🎩 VIP! Be quick, drift in style".
   - **Traffic (O6+):** lanes 2.9 m off centre, cars yield to anything within 2.6 m of their lane line ahead; contact uses the cab's real body circle. A cab on the centred route line passes traffic both ways without contact, and a car stops short of a cab stopped in its lane (`src/game/traffic.test.ts`). **The route line stays centred:** with the wider lanes the centre is the one path clear of both directions; a right-lane line would put the cab behind every car going its way.
   - **Emoji review (all ages):** 👯 → 🤝 (carpool), 🛞 → 💨 (drift hints), 🏎️ for Tires, ⏱ → ⏱️ (explicit emoji form on phones).
-- **Bot runs (v1.2, `src/game/bot.test.ts`):** three profiles × three seeds per ride objective on the real sim: **fast** (tier cap, full stick, no hesitation), **human** (tier cap, 60% stick, 0.8 s hesitation), **slow** (Lv0, 70% stick, 1.5 s). Every run must end by itself before the 90 s end (O8: its buzzer, with rides delivered), take ≥ 30 s (fast: ≥ 30 s after ×1.3), and never get stuck. Active seconds, mean (min–max), * = the assist fired:
+- **Phase 8 (v1.3, 2026-12-08): fixes after the user's phase 7 phone run** (10:05 active; O4 hit 90 s with help; O10 59.96 s flagged by its 60 s floor).
+  - **O3 flow, no soft lock:** step 1 test drive (garage **closed**, `garage` per step) records the baseline; step 2 the garage opens with "🎁 Garage open! Free Engine upgrade", the coupon names one upgrade (`coupon: 'engine'`) and the shop sells **only** it until it is taken; step 3 beat the baseline (or 80% of the new top). The soft lock (all Lv1 bought with coins before the coupon, then nothing left to buy and no faster cab) is gone: the coupon targets Engine, or the first upgrade still below its cap, and the step completes when that upgrade gains a level. A test runs every wallet × owned-levels × coupon mix (48 cases, old saves included) to completion without the 90 s rescue.
+  - **Guidance on every on-map target:** chevrons + a zone + an edge arrow for the park kerb (O2), the test-drive gate (O3), the garage pad (O3/O7 buy steps) and the single named passenger of a story ride, not only during rides (`RouteGuide` in `src/game/routeGuide.ts`, shared by rides and the objective runner; arrows from `src/game/guidance.ts`). Git history: not a phase 7 regression. Chevrons only ever existed for rides; park, gate and garage had only off-screen arrows, and phase 7 hid the garage arrow while the garage was closed. `guidance.test.ts` walks every step of every objective and fails if a target lacks its arrow or its route, or if any route segment leaves the road.
+  - **Routing bug (diagonal lines until the first errand):** at boarding the route was aimed before the ride's phase became 'riding', so it led to the drop-off while the beacon and arrow showed the errand; the line drawer then joined the route end to the errand with a diagonal. Fixed by aiming after the errands are planned. Tests: the route leads to the errand from boarding; every polyline segment lies on drivable tiles, axis-aligned, for every objective step.
+  - **Tip grace back** (§7): hold 0.9 × par, then a linear drain. O4 hurry par 70% → 60% of top speed, VIP 60% → 55%, par + 5 s per stop.
+  - **Lv4 in O9–O10** (§7). O9 carpool 24 → 22 s fastest (at Lv4 a 24 s route didn't fit from 20% of pickups).
+  - **Length kept above 10 min:** the routing fix makes O4 ~65 s instead of 90. O6 gets a balloon errand (26 s fastest; 27+ doubles back), O7's showcase fills to 25 s (was 23), O9's pickup 10–16 s (was 8–14), O10 31 s fastest (was 28). O10 range 45–90 s (target 70).
+- **Bot runs (v1.3):** same profiles and seeds. Active seconds, mean (min–max), * = the assist fired; "player~" = fast × 1.25:
+
+  | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
+  |---|---|---|---|---|---|---|---|---|
+  | fast | 42.2 (40–47) | 51.5 (50–52) | 42.8 (40–46) | 44.8 (43–46) | 38.3 (37–40) | 90 | 46.3 (43–49) | 53.7 (51–56) |
+  | human | 63.0 (61–66) | 77.1 (75–79)* | 65.6 (62–71) | 68.0 (65–72) | 50.2 (46–54) | 90 | 66.9 (64–71) | 78.5 (76–81)* |
+  | slow | 57.4 (54–63) | 73.0 (71–75) | 74.0 (70–80)* | 66.9 (65–69) | 47.2 (44–49) | 90 | 70.7 (69–74) | 78.7 (76–81)* |
+  | player~ | 53 | 64 | 54 | 56 | 48 | 90 | 58 | 67 |
+
+  - **Competent full tip** (fast ride × 1.3 vs the hold, s): O1 33–40 / 40–47, O4 52–55 / 56–59, O7 38–43 / 59–67, O8 16–18 / 24–27, O9 42–48 / 71–79, O10 58–63 / 67–69. All inside (asserted per run).
+  - **Story runs** (one save, intro → O10, the bot spends at each objective start): fast 8:56, human 12:30, slow 11:31 active. Everyone ends O10 with Lv4 on Engine, Turbo and Tires and $142–170 left (asserted). The fast bot is a perfect driver; real players ran 1.2–1.3× slower in both phone runs, so a first-time total of ~11 min is the estimate (the phone run decides). The O3 rescue never fires for the fast bot (asserted).
+  - **Found by the story run:** spending everything on upgrades before choosing a colour in the O7 visit left the player broke for paint and O7 waited for its 90 s end. The free colour for a broke player is now checked every frame of the paint step, not only on entry (test added).
+- **Bot runs (v1.2, superseded):** three profiles × three seeds per ride objective on the real sim: **fast** (tier cap, full stick, no hesitation), **human** (tier cap, 60% stick, 0.8 s hesitation), **slow** (Lv0, 70% stick, 1.5 s). Every run must end by itself before the 90 s end (O8: its buzzer, with rides delivered), take ≥ 30 s (fast: ≥ 30 s after ×1.3), and never get stuck. Active seconds, mean (min–max), * = the assist fired:
 
   | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
   |---|---|---|---|---|---|---|---|---|
@@ -532,6 +554,14 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v1.3 · 2026-12-08 (phase 8, from the user's phase 7 phone run)**
+  - §9 O3: test drive first, then the garage opens with a free Engine Lv1 (only it on sale until taken), then beat the baseline; no soft lock for any wallet or owned levels (48-case test).
+  - §9 guidance: chevrons, zone and arrow for every on-map step target (park, gate, garage, story passenger), with a test over every objective step.
+  - Fix: the route led to the drop-off instead of the first errand until the errand was reached (diagonal lines). Test: every route segment on road tiles.
+  - §7 tips: full tip held for 0.9 × par, then a linear drain; hurry par 60%, VIP 55%, +5 s per stop. Competent full tip asserted.
+  - §7/§9 tiers: Lv3 + paint O7–O8, Lv4 O9–O10, Lv5 after O10; the story bot owns Lv4 everywhere by the end. O9 22 s.
+  - §9 O6 balloon stop, O7 fill 25 s, O9 pickup 10–16 s, O10 31 s and range 45–90. Story-run bot (whole game on one save). O7 free colour re-checked every frame.
 
 - **v1.2 · 2026-12-07 (phase 7, from the user's timed phone run)**
   - §7/§9 level tiers: garage closed before O3, Lv1 in O3–O4, Lv2 in O5–O6, Lv3 + paint in O7–O10, Lv5 in free roam. Prices $20/30/35/50/65. Save v4 with tier refunds.

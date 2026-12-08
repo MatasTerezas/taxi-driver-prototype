@@ -21,6 +21,7 @@ so prefer the simplest thing that plays well.
 - Write only inside this folder. Anything outside it (e.g. old projects) is read-only.
 - Respect approval gates: when the user says "stop and wait", finish the current step, report, and stop. Do not start the next phase on your own.
 - `Claude Code outputs/` belongs to the user (their saved answers). It is gitignored. Never read, edit, move or delete anything in it.
+- `wrong_routing/` belongs to the user (their bug screenshots). It is gitignored. Never edit, move or delete anything in it (viewing is fine when they point to it).
 - `docs/DESIGN.md` is approved in full (v0.7, 2026-12-05). Objectives stay data-driven (timings, assists and buzzers in data files).
 - No commits or pushes unless asked. Never commit secrets: API keys (e.g. Blender MCP integrations) live in env vars or Blender preferences, never in the repo.
 - New dependency → one line saying why, in the prompt log or the handoff.
@@ -112,6 +113,7 @@ taxi-driver-prototype/
 ├── .mcp.json                               # Blender MCP server (project scope, no secrets)
 ├── *.pdf                                   # the brief (source of truth) — gitignored
 ├── Claude Code outputs/                    # the user's own files — gitignored, never touch
+├── wrong_routing/                          # the user's bug screenshots — gitignored, never edit or move
 ├── index.html, package.json, tsconfig.json, vite.config.ts, .gitattributes
 ├── art/                                    # Blender sources (*.blend, committed); raw exports *.raw.glb gitignored
 ├── public/assets/                          # optimized .glb (npm run assets:cab: gltf-transform meshopt)
@@ -121,7 +123,7 @@ taxi-driver-prototype/
 │   ├── core/                               # math helpers, fixed 60 Hz loop with interpolation
 │   ├── input/                              # joystick, keyboard, buttons → one InputState (pure logic in stickMath.ts, stickTracker.ts)
 │   ├── world/                              # town grid from data, circle-vs-tile collision, road graph (BFS routes, curb spots)
-│   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), tips/fare, garage (upgrades, purchase rules), shop gate, save, objectives (R4 state machine), traffic, floor model, timing log, Game (modes); bot.test.ts = headless bot runs
+│   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), route guide (BFS path + polyline), guidance targets (arrows), tips/fare, garage (upgrades, purchase rules), shop gate, save, objectives (R4 state machine), traffic, floor model, timing log, Game (modes); bot.test.ts = headless bot runs + whole-story runs; guidance.test.ts = every objective step has an arrow and an on-road route
 │   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker, objective markers (coins, owner, test-drive gate), traffic, cake box, errand beacons + signs (shared signTexture)
 │   ├── audio/                              # Web Audio wrapper (synth engine, squeal, SFX)
 │   ├── ui/                                 # DOM HUD: Brake/Exit, money + ride pill + coins, edge arrows, shop panel, goal hint, objective HUD (banner, hints, hand, card, Call cab)
@@ -152,4 +154,5 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Phase 6A: fixes (coins, water, timing, floors, prices, Test drive) | DONE 2026-12-06; DESIGN v1.0 |
 | Phase 6B: tip types, traffic, O4–O10, views, bot runs | DONE 2026-12-06; phone run 2026-12-07: 10:59 active, fps 60 |
 | Phase 7: tiers + garage locks, errand stops, tip drain, cake, VIP, traffic, emoji, bot profiles | DONE 2026-12-07 (tests + bots + headless browser; phone timed run pending); DESIGN v1.2 |
+| Phase 8A: O3 flow + soft lock, step guidance, routing fix, tip grace, Lv4 in O9–O10, timing | DONE 2026-12-08 (tests, bots, story runs, headless browser; phone timed run pending); DESIGN v1.3 |
 | Other assets (driver, passengers, landmarks, CC0 kits) | NOT STARTED (kit candidates in docs/ART.md) |

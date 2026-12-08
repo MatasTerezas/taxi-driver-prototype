@@ -11,8 +11,9 @@ dist/
 handoffs/
 docs/ai-workflow/
 
-# The user's own saved Claude answers (not project files)
+# The user's own saved Claude answers and screenshots (not project files)
 Claude Code outputs/
+wrong_routing/
 
 # Task brief (kept local)
 /*.pdf
