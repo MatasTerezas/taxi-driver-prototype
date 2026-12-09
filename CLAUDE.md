@@ -22,6 +22,7 @@ so prefer the simplest thing that plays well.
 - Respect approval gates: when the user says "stop and wait", finish the current step, report, and stop. Do not start the next phase on your own.
 - `Claude Code outputs/` belongs to the user (their saved answers). It is gitignored. Never read, edit, move or delete anything in it.
 - `wrong_routing/` belongs to the user (their bug screenshots). It is gitignored. Never edit, move or delete anything in it (viewing is fine when they point to it).
+- `wrong_stuff/` belongs to the user (their bug screenshots). It is gitignored. Never edit or move anything in it; viewing is fine when they point to it. Exception (user, 2026-12-09): the pictures in it may be deleted once the issues they show are fixed.
 - `docs/DESIGN.md` is approved in full (v0.7, 2026-12-05). Objectives stay data-driven (timings, assists and buzzers in data files).
 - No commits or pushes unless asked. Never commit secrets: API keys (e.g. Blender MCP integrations) live in env vars or Blender preferences, never in the repo.
 - New dependency → one line saying why, in the prompt log or the handoff.
@@ -114,6 +115,7 @@ taxi-driver-prototype/
 ├── *.pdf                                   # the brief (source of truth) — gitignored
 ├── Claude Code outputs/                    # the user's own files — gitignored, never touch
 ├── wrong_routing/                          # the user's bug screenshots — gitignored, never edit or move
+├── wrong_stuff/                            # the user's bug screenshots — gitignored, never edit or move (may delete once fixed)
 ├── index.html, package.json, tsconfig.json, vite.config.ts, .gitattributes
 ├── art/                                    # Blender sources (*.blend, town_build.py, committed); raw exports *.raw.glb and kits/ (CC0 zips) gitignored
 ├── public/assets/                          # optimized .glb (npm run assets:cab / assets:town: gltf-transform meshopt)

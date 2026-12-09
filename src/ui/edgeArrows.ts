@@ -41,6 +41,27 @@ interface Slot {
 }
 
 /**
+ * World point (in `p`) → normalized screen x/y in `p` (the right direction even past the far plane or behind
+ * the lens). Returns true if the point is in front of the camera and within its far plane.
+ *
+ * Phase 9 fix (O9 carpool, R2): `Vector3.project` gives ndc.z > 1 both behind the camera and past the far
+ * plane. The old code took ndc.z > 1 to mean "behind" and mirrored the arrow, and since phase 8 the far plane
+ * is fitted to the fog, so a drop-off far up the map got an arrow pointing down, across the harbour.
+ */
+export function projectForArrow(camera: THREE.Camera, p: THREE.Vector3): boolean {
+  p.applyMatrix4(camera.matrixWorldInverse);
+  const depth = -p.z;
+  p.applyMatrix4(camera.projectionMatrix);
+  // Behind the lens the perspective divide mirrors x and y; undo it so the arrow points the right way.
+  if (depth <= 0) {
+    p.x = -p.x;
+    p.y = -p.y;
+  }
+  const far = camera instanceof THREE.PerspectiveCamera ? camera.far : Infinity;
+  return depth > 0 && depth <= far;
+}
+
+/**
  * Edge-of-screen arrows for off-screen targets (DESIGN §5): hailing passengers, the destination,
  * the cab while on foot, and the garage (subdued, or lit and pulsing once an upgrade is affordable,
  * DESIGN §7). A fixed pool of DOM elements; each frame call begin(), point() per target, end().
@@ -103,18 +124,14 @@ export class EdgeArrows {
   point(x: number, z: number, kind: ArrowKind, w: number, h: number, icon: string = ICON[kind]): void {
     const slot = this.slots[this.used];
     if (!slot) return;
-    const ndc = this.v.set(x, 1, z).project(this.camera);
+    const ndc = this.v.set(x, 1, z);
+    const visible = projectForArrow(this.camera, ndc);
     const f = this.t.onScreenFraction;
-    if (Math.abs(ndc.x) < f && Math.abs(ndc.y) < f && ndc.z < 1) return;
+    if (visible && Math.abs(ndc.x) < f && Math.abs(ndc.y) < f) return;
     this.used++;
     // Screen offset from the centre (y down), pushed out to the inset rectangle along the same direction.
     let sx = ndc.x * (w / 2);
     let sy = -ndc.y * (h / 2);
-    if (ndc.z > 1) {
-      // Behind the camera (can't happen with this rig, but never draw a mirrored arrow).
-      sx = -sx;
-      sy = -sy;
-    }
     // Inset rectangle around the frame centre; top and bottom leave room for the HUD and buttons.
     const t = this.t;
     const cy = (t.edgeArrowInsetTop + (h - t.edgeArrowInsetBottom)) / 2;

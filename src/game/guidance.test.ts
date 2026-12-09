@@ -78,6 +78,24 @@ function expectOnRoad(g: Game, guide: RouteGuide, label: string): void {
   expect(adjacent, `${label}: line ends at its target`).toBeLessThanOrEqual(1);
 }
 
+function countKind(t: GuidanceTargets, kind: TargetKind): number {
+  let n = 0;
+  for (let i = 0; i < t.count; i++) if (t.list[i]?.kind === kind) n++;
+  return n;
+}
+
+/** Every drop-off / errand target sits on a drivable tile the cab can reach by road (phase 9, O9). */
+function expectReachableTargets(g: Game, t: GuidanceTargets, label: string): void {
+  const cab = g.graph.index(g.grid.colAt(g.car.x), g.grid.rowAt(g.car.z));
+  for (let i = 0; i < t.count; i++) {
+    const tg = t.list[i];
+    if (!tg || (tg.kind !== 'destination' && tg.kind !== 'errand')) continue;
+    const tile = g.graph.index(g.grid.colAt(tg.x), g.grid.rowAt(tg.z));
+    expect(g.graph.isDrivable(tile), `${label}: ${tg.kind} on the road`).toBe(true);
+    expect(g.graph.dist(cab, tile), `${label}: ${tg.kind} reachable`).toBeGreaterThanOrEqual(0);
+  }
+}
+
 function placeCab(g: Game, col: number, row: number): void {
   g.car.teleport(g.grid.centerX(col), g.grid.centerZ(row), Math.PI / 2);
   g.car.speed = 0;
@@ -109,7 +127,11 @@ function checkRide(g: Game, t: GuidanceTargets, pad: { x: number; z: number }, l
     if (errand) {
       expect(t.has('errand'), `${ll}: errand arrow`).toBe(true);
       expect(r.route.target, `${ll}: route aims at the errand`).toBe(errand.roadIndex);
-    } else expect(t.has('destination'), `${ll}: destination arrow`).toBe(true);
+    } else {
+      // Phase 9 (O9): a carpool keeps an arrow on each drop-off until the first friend is out, then one.
+      expect(countKind(t, 'destination'), `${ll}: destination arrows`).toBe(r.dest2Spot ? 2 : 1);
+    }
+    expectReachableTargets(g, t, ll);
     // A carpool's order is the player's: two arrows, no line until they choose (DESIGN §9 O9).
     if (r.guide) {
       expect(errand ? true : r.route.target === r.destSpot?.roadIndex, `${ll}: route aims at the drop-off`).toBe(true);
@@ -125,6 +147,21 @@ function checkRide(g: Game, t: GuidanceTargets, pad: { x: number; z: number }, l
   }
   expect(r.wallet.ridesDone, `${label}: delivered`).toBeGreaterThan(rides);
 }
+
+describe('drop spots (phase 9, R2): every kerb spot stands on a sidewalk, its zone on road reachable from spawn', () => {
+  it('all spots', () => {
+    const g = makeGame();
+    const spawn = g.graph.index(SPAWN.cab.col, SPAWN.cab.row);
+    expect(g.rides.spots.length).toBeGreaterThan(50);
+    for (const [i, s] of g.rides.spots.entries()) {
+      const stand = g.grid.rule(g.grid.colAt(s.x), g.grid.rowAt(s.z))?.kind;
+      expect(stand === 'building' || stand === 'garage', `spot ${i} stands on ${stand}`).toBe(true);
+      const zone = g.graph.index(g.grid.colAt(s.zoneX), g.grid.rowAt(s.zoneZ));
+      expect(zone, `spot ${i}: zone on its road tile`).toBe(s.roadIndex);
+      expect(g.graph.dist(spawn, zone), `spot ${i}: zone reachable`).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
 
 describe('guidance (phase 8): every target of every objective step is shown, every route line on the road', () => {
   for (const [oi, o] of OBJECTIVES.entries()) {
