@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { carTuning } from '../config/car';
 import { footTuning } from '../config/foot';
-import { INTRO_COINS, introCoinTuning, OBJECTIVES, objectiveTiming, type ErrandId, type ObjectiveData, type PlaceId } from '../config/objectives';
+import { ERRANDS, INTRO_COINS, introCoinTuning, OBJECTIVES, objectiveTiming, type ErrandId, type ObjectiveData, type PlaceId } from '../config/objectives';
 import { ridesTuning } from '../config/rides';
 import { shopTuning, UPGRADE_IDS, UPGRADE_MAX_LEVEL, type UpgradeId } from '../config/shop';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from '../config/town';
@@ -98,6 +98,13 @@ describe('objective data (R4, DESIGN §8–9)', () => {
         }
       }
     }
+    // Errand hints show while riding too (phase 9: they were not checked; two new ones were too long).
+    for (const [id, e] of Object.entries(ERRANDS)) {
+      expect(e.hint.text.split(/\s+/).length, `${id}: "${e.hint.text}"`).toBeLessThanOrEqual(objectiveTiming.hintMaxWords);
+    }
+    // Every errand is used by some objective (no dead data).
+    const used = new Set(OBJECTIVES.flatMap((o) => (o.ride?.dest.kind === 'duration' ? (o.ride.dest.errands ?? []) : [])));
+    for (const id of Object.keys(ERRANDS)) expect(used.has(id as ErrandId), id).toBe(true);
   });
 
   it('places sit where the map says: coins and gate on roads, the owner in the park', () => {
@@ -156,8 +163,10 @@ describe('objective data (R4, DESIGN §8–9)', () => {
           const label = `${o.id} Lv${lv} from spot ${i}`;
           expect(g.rides.errandCount, label).toBe(errands.length);
           expect(drivenMin(g), label).toBeGreaterThanOrEqual(plan.destMeters);
-          // Not absurdly long either: within the slack (+ one tile per leg, + one of rounding up).
-          expect(g.rides.routeMeters, label).toBeLessThanOrEqual((plan.destMeters + (errands.length + 2) * TILE_SIZE) * (1 + ridesTuning.routeSlack) + TILE_SIZE);
+          // Not absurdly long either: within the slack (+ one tile per leg, + one of rounding up). A carpool
+          // (phase 9, O9 pizza) has one leg more: two drop-offs.
+          const legs = errands.length + (dest.stops ?? 1);
+          expect(g.rides.routeMeters, label).toBeLessThanOrEqual((plan.destMeters + (legs + 1) * TILE_SIZE) * (1 + ridesTuning.routeSlack) + TILE_SIZE);
           const stops = [...g.rides.errandSpots.slice(0, g.rides.errandCount)].map((e) => g.rides.spots[e]?.roadIndex ?? -1);
           const end = g.rides.destSpot?.roadIndex ?? -1;
           for (const [k, s] of [...stops, end].entries()) {
@@ -574,7 +583,16 @@ describe('O4–O10 rides (DESIGN §9 v1.1): sized, shaped and paid as the data s
     g.car.teleport(p?.x ?? 0, p?.z ?? 0, 0);
     runFor(g, 3);
     expect(g.rides.phase).toBe('riding');
+    // Phase 9: the pizza stop first, guided; then both stops show and the route line goes off (the choice).
+    const pizza = g.rides.nextErrand;
+    expect(pizza).toBeTruthy();
+    expect(g.rides.guide).toBe(true);
+    expect(g.rides.route.target).toBe(pizza?.roadIndex);
+    g.car.teleport(pizza?.zoneX ?? 0, pizza?.zoneZ ?? 0, 0);
+    runFor(g, 1);
+    expect(g.rides.nextErrand).toBeUndefined();
     expect(g.rides.guide).toBe(false);
+    expect(g.rides.dest2Spot).toBeTruthy();
     const fare = g.rides.tip.fare;
     const second = g.rides.dest2Spot;
     const rides = g.rides.wallet.ridesDone;

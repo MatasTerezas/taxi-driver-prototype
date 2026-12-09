@@ -136,7 +136,7 @@ export const ERRANDS = {
     icon: '\u{1F381}',
     name: 'Gift shop',
     ask: '\u{1F381} And a gift, please!',
-    hint: { icon: '\u{1F381}', text: 'Stop at the gift shop' },
+    hint: { icon: '\u{1F381}', text: 'Stop at gift shop' },
     done: '\u{1F381} Gift wrapped! To the harbour',
   },
   balloons: {
@@ -150,8 +150,44 @@ export const ERRANDS = {
     icon: '\u{1F4F8}',
     name: 'Photo spot',
     ask: '\u{1F4F8} New paint! A photo stop first',
-    hint: { icon: '\u{1F4F8}', text: 'Stop at the photo spot' },
+    hint: { icon: '\u{1F4F8}', text: 'Stop at photo spot' },
     done: '\u{1F4F8} Click! Now by the sea',
+  },
+  // Phase 9 (run length, meaningful): each new stop is a story beat and one more stop-and-launch to practise.
+  skateShop: {
+    icon: '\u{1F6F9}',
+    name: 'Skate shop',
+    ask: '\u{1F6F9} New board! Then ice cream. Drift!',
+    hint: { icon: '\u{1F6F9}', text: 'Drift to skate shop' },
+    done: '\u{1F6F9} Sick board! Ice cream next',
+  },
+  iceCream: {
+    icon: '\u{1F366}',
+    name: 'Ice cream',
+    ask: '\u{1F366} Ice cream stop!',
+    hint: { icon: '\u{1F366}', text: 'Drift for ice cream' },
+    done: '\u{1F366} Yum! Now drift me home',
+  },
+  lookout: {
+    icon: '\u{1F305}',
+    name: 'Lookout',
+    ask: '\u{1F305} And one at the lookout!',
+    hint: { icon: '\u{1F305}', text: 'Stop at the lookout' },
+    done: '\u{1F305} Gorgeous! Now by the sea',
+  },
+  candles: {
+    icon: '\u{1F56F}\u{FE0F}',
+    name: 'Candles',
+    ask: '\u{1F56F}\u{FE0F} Candles for the cake! Gently...',
+    hint: { icon: '\u{1F56F}\u{FE0F}', text: 'Stop for candles, gently' },
+    done: '\u{1F56F}\u{FE0F} Got the candles!',
+  },
+  pizza: {
+    icon: '\u{1F355}',
+    name: 'Pizza',
+    ask: '\u{1F355} Pizza first, then drop us off!',
+    hint: { icon: '\u{1F355}', text: 'Stop for pizza' },
+    done: '\u{1F355} Pizza! Now you pick the order',
   },
 } as const satisfies Record<string, ErrandData>;
 
@@ -494,14 +530,17 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     id: 'O5',
     name: 'Thrill Seeker',
     teaches: 'Drifting and the drift boost; the Brake/handbrake button (one-time hint)',
-    targetSec: 55,
-    rangeSec: [45, 70],
+    // Phase 9: two stops on the ride (fast bot 57 s, ~64 s estimated for a player).
+    targetSec: 62,
+    rangeSec: [45, 75],
     assist: 'brakeHint',
     assistAt: null,
     end: 'dropHere',
     floor: true,
     hailing: 1,
-    ride: { passenger: 'thrill', tipRule: 'thrill', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 29 } },
+    // Phase 9: two stops on the way (skate shop, ice cream): three legs of corners to drift through and two more
+    // launches, so the drift lesson gets more practice (31 s, was 29 s direct; one stop led back at Lv2).
+    ride: { passenger: 'thrill', tipRule: 'thrill', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 31, errands: ['skateShop', 'iceCream'] } },
     garage: 'upgrades',
     maxLevels: LV2,
     startToast: '\u{1F60E} A thrill seeker!',
@@ -523,16 +562,16 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     id: 'O6',
     name: 'Handle With Care',
     teaches: 'Smooth driving: bumps, hard brakes and swerves cost cake slices (tip); light traffic',
-    targetSec: 60,
+    targetSec: 62,
     rangeSec: [45, 75],
     assist: 'protectCargo',
     assistAt: null,
     end: 'dropHere',
     floor: true,
     hailing: 1,
-    // Phase 8: a labelled balloon stop on the way to the party: a stop with a cake aboard is the lesson (brake
-    // gently), and it adds a real stop. 26 s still fits from every pickup at Lv2 leading on (27+ doubles back).
-    ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26, errands: ['balloons'] } },
+    // Labelled stops on the way to the party: a stop with a cake aboard is the lesson (brake gently). Phase 8:
+    // balloons, 26 s. Phase 9: candles too, 31 s (three legs fit at Lv2 leading on; one stop at 27+ doubled back).
+    ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 31, errands: ['candles', 'balloons'] } },
     garage: 'upgrades',
     maxLevels: LV2,
     startToast: '\u{1F382} Grandma has a cake!',
@@ -554,7 +593,7 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     id: 'O7',
     name: 'Make It Yours',
     teaches: 'Self-expression: paint unlocks, repaint the cab, then a showcase drive to the seafront',
-    targetSec: 55,
+    targetSec: 58,
     rangeSec: [40, 70],
     assist: 'highlightShop',
     assistAt: null,
@@ -569,8 +608,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnMax: 0,
       // A photo stop for the new paint, then the seafront; grown so the whole objective takes a competent
       // player ≥ 30 s wherever the shop stop was (phase 7: a labelled stop instead of checkpoints).
-      // fillToSec 25 (phase 8, was 23): a little more showcase; 26+ doubles back from the photographer's spot at Lv3.
-      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop'], endNear: 'seafront', fillToSec: 25 },
+      // fillToSec 33 (phase 9, was 25): a second photo stop at the lookout; with two stops the showcase grows
+      // without doubling back (one stop at 26+ did).
+      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop', 'lookout'], endNear: 'seafront', fillToSec: 33 },
     },
     garage: 'all',
     maxLevels: LV3,
@@ -641,7 +681,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     // One pair of friends waiting together at one spot (phase 7).
     hailing: 1,
     // 22 s (phase 8, was 24): with Lv4 on sale from O9, a 24 s carpool no longer fits the town from every pickup.
-    ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [10, 16], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 22, stops: 2 } },
+    // Phase 9: a pizza stop first (guided), then both drop-offs in the player's order; the errand leg lets the
+    // route grow without doubling back (24 s, was 22 s direct).
+    ride: { passenger: 'friends', tipRule: 'regular', pickupSec: [8, 13], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 24, stops: 2, errands: ['pizza'] } },
     garage: 'all',
     maxLevels: LV4,
     startToast: '\u{1F91D} Two friends, two stops',
@@ -685,7 +727,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     maxLevels: LV4,
     // The VIP rule in one line (phase 7: no cake slices here, that is O6's rule): quick, and drifts add style.
     startToast: '\u{1F3A9} VIP! Be quick, drift in style',
-    bonus: 20,
+    // Phase 9: $20 → $12; the longer phase 9 rides pay more, and Lv5 stays a post-game goal (garage.test.ts pacing).
+    bonus: 12,
     traffic: 6,
     finale: true,
     steps: [

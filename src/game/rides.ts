@@ -342,6 +342,8 @@ export class RideSystem {
           this.events.errandDone = this.errandIds[this.errandIndex] ?? null;
           this.errandIndex++;
           this.aimRoute();
+          // Carpool after its errand (phase 9, O9): now both stops show and the order is the player's.
+          if (this.errandIndex >= this.errandCount && this.dest2 >= 0) this.guide = false;
         }
         this.route.refresh();
         return;
@@ -376,9 +378,14 @@ export class RideSystem {
     this.route.refresh();
   }
 
-  /** Assist (O9): the route line picks the carpool stop nearer the cab by road. */
+  /**
+   * Assist (O9): the route line picks the carpool stop nearer the cab by road. An errand still ahead (phase 9)
+   * is sorted by phone first, as in O4/O10.
+   */
   guideNearerStop(): void {
-    if (this.phase !== 'riding' || this.guide || this.dest2 < 0) return;
+    if (this.phase !== 'riding' || this.dest2 < 0) return;
+    if (this.errandIndex < this.errandCount) this.errandCount = this.errandIndex;
+    else if (this.guide) return;
     const a = this.destSpot;
     const b = this.dest2Spot;
     if (a && b && this.graph.dist(this.route.tile, b.roadIndex) < this.graph.dist(this.route.tile, a.roadIndex)) {
@@ -650,8 +657,9 @@ export class RideSystem {
     s.protect = false;
     tipStrategy(this.activeRule).start(s);
     this.farePaid = 0;
-    // Carpool: the order is the player's call, so no route line until they pick (or the assist does).
-    this.guide = this.dest2 < 0;
+    // Carpool: the order is the player's call, so no route line until they pick (or the assist does). An errand
+    // first (phase 9) is guided as usual; the choice starts once it is done.
+    this.guide = this.dest2 < 0 || this.errandCount > 0;
     this.phase = 'riding';
     // Aimed after the errands are planned, at the first errand (phase 8 fix: it used to aim while still
     // boarding, at the final drop-off, and the view drew a diagonal from there to the errand zone).
@@ -869,17 +877,51 @@ export class RideSystem {
    * Carpool (DESIGN §9 O9): two drop-offs A and B whose *shorter* order (nearer stop first, then the other)
    * makes the route at least `meters` to drive and at most `routeSlack` longer, each stop well apart from the
    * pickup and from each other (phase 7: no checkpoints; the level tiers keep the length inside the town).
-   * Falls back to the longest pair. Sets `dest2`; returns A.
+   * Falls back to the pair nearest that length. Phase 9: errands first (O9 pizza). Sets `dest2`; returns A.
    */
   private pickPair(fromRoad: number, fromSpot: number, meters: number, space2: number): number {
-    const lo = this.legSteps(meters) + 2;
+    const g = this.graph;
+    const n = Math.min(this.errandIds.length, this.errandSpots.length);
+    const lo = this.legSteps(meters) + 2 + n;
     const hi = Math.ceil(lo * (1 + this.t.routeSlack));
-    this.pairFrom(fromRoad, fromRoad, fromSpot, lo, hi, space2, this.anyFar);
+    const anyFar = this.anyFar;
+    // Phase 9 (O9): errands first (the friends' pizza), then the pair from the last errand. The errand leg takes
+    // about one third of the length (the pair's two legs the rest). A few tries, then the longest pair found.
+    let used = 0;
+    let cur = fromRoad;
+    // First tries keep both drop-offs leading on from the errand (no nearer the pickup), then any shape.
+    const tries = n > 0 ? 2 * Math.max(1, this.t.errandTries) : 1;
+    for (let k0 = 0; k0 < tries; k0++) {
+      const forward = n > 0 && k0 < this.t.errandTries;
+      this.errandCount = 0;
+      used = 0;
+      cur = fromRoad;
+      for (let k = 0; k < n; k++) {
+        const e = this.pickErrand(cur, fromRoad, fromSpot, lo - used, n + 2 - k, space2, anyFar, false);
+        const s = this.spots[e];
+        if (!s) break;
+        used += g.dist(cur, s.roadIndex);
+        cur = s.roadIndex;
+        this.errandSpots[this.errandCount++] = e;
+      }
+      if (this.errandCount < n) continue;
+      if (this.pairFrom(cur, fromRoad, fromSpot, lo - used, hi - used, space2, anyFar, forward ? used : 0)) break;
+    }
+    if (this.errandCount < n) {
+      // No errand fits (not at the tested tiers): a plain carpool rather than no ride.
+      this.errandCount = 0;
+      used = 0;
+      cur = fromRoad;
+      this.pairFrom(cur, fromRoad, fromSpot, lo, hi, space2, anyFar);
+    }
     const sa = this.spots[this.pairA];
     const sb = this.spots[this.pairB];
-    if (!sa || !sb) return -1;
+    if (!sa || !sb) {
+      this.errandCount = 0;
+      return -1;
+    }
     this.dest2 = this.pairB;
-    this.routeMeters = this.pairLen * this.graph.grid.tileSize;
+    this.routeMeters = (used + this.pairLen) * this.graph.grid.tileSize;
     return this.pairA;
   }
 
@@ -888,10 +930,11 @@ export class RideSystem {
   private pairLen = 0;
 
   /**
-   * A random stop pair from road tile `from` whose shorter order is lo–hi steps (true), else the longest pair
-   * (false). Both stops ≥ `errandMinLegTiles` from `from`, from the pickup and from each other. Writes pairA/B/Len.
+   * A random stop pair from road tile `from` whose shorter order is lo–hi steps (true), else the pair nearest it
+   * (false). Both stops ≥ `errandMinLegTiles` from `from`, from the pickup and from each other, and ≥ `back` road
+   * steps from the pickup (phase 9: after an errand, the drop-offs lead on). Writes pairA/B/Len.
    */
-  private pairFrom(from: number, pickup: number, fromSpot: number, lo: number, hi: number, space2: number, anyFar: boolean): boolean {
+  private pairFrom(from: number, pickup: number, fromSpot: number, lo: number, hi: number, space2: number, anyFar: boolean, back = 0): boolean {
     const g = this.graph;
     const minLeg = this.t.errandMinLegTiles;
     let seen = 0;
@@ -899,17 +942,20 @@ export class RideSystem {
     this.pairA = this.pairB = -1;
     let ba = -1;
     let bb = -1;
+    let bestLen = 0;
     for (let a = 0; a < this.spots.length; a++) {
       const sa = this.spots[a];
       if (!sa || !this.dropAllowed(sa, a, fromSpot, anyFar) || this.crowded(sa, space2)) continue;
       const da = g.dist(from, sa.roadIndex);
-      if (da < minLeg || g.dist(pickup, sa.roadIndex) < minLeg) continue;
+      const pa = g.dist(pickup, sa.roadIndex);
+      if (da < minLeg || pa < minLeg || pa < back) continue;
       for (let b = a + 1; b < this.spots.length; b++) {
         const sb = this.spots[b];
         if (!sb || !this.dropAllowed(sb, b, fromSpot, anyFar) || this.crowded(sb, space2)) continue;
         const db = g.dist(from, sb.roadIndex);
         const dab = g.dist(sa.roadIndex, sb.roadIndex);
-        if (db < minLeg || dab < minLeg || g.dist(pickup, sb.roadIndex) < minLeg) continue;
+        const pb = g.dist(pickup, sb.roadIndex);
+        if (db < minLeg || dab < minLeg || pb < minLeg || pb < back) continue;
         const len = Math.min(da, db) + dab;
         if (len >= lo && len <= hi) {
           seen++;
@@ -918,17 +964,22 @@ export class RideSystem {
             this.pairB = b;
             this.pairLen = len;
           }
-        } else if (seen === 0 && len > best) {
-          best = len;
-          ba = a;
-          bb = b;
+        } else if (seen === 0) {
+          // Nearest to lo–hi (phase 9: after an errand every pair may be too long; before, the longest won).
+          const miss = len < lo ? lo - len : len - hi;
+          if (best < 0 || miss < best) {
+            best = miss;
+            ba = a;
+            bb = b;
+            bestLen = len;
+          }
         }
       }
     }
     if (seen > 0) return true;
     this.pairA = ba;
     this.pairB = bb;
-    this.pairLen = Math.max(0, best);
+    this.pairLen = bestLen;
     return false;
   }
 
