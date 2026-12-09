@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v1.3 · 2026-12-08 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"). Decisions: §15; changes: Changelog.
+> v1.4 · 2026-12-09 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"; v1.4 phase 9: carpool arrow fix, road edge art, a longer run with real stops, see §9 "Phase 9"). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -237,7 +237,7 @@ In order of impact:
 - **60 s guard (brief's hard cap):** from ~45 s, stalled beats get help: the passenger walks to the cab, and the drop-off zone grows toward the cab. Only a player who stops touching the screen can push the intro past 60 s, and idle time is logged separately (§11).
 - **No walls of text:** icons, an animated hand, and at most 4 words per hint.
 
-## 9. Objectives (10, ~10–11 min target)
+## 9. Objectives (10, ~11 min target)
 
 > **Status:** approved 2026-12-03 after the user's review (changes: timing safety, O2 on-foot nets, O6 cargo, O7 showcase drive, timing logger). Objective content can now be polished.
 
@@ -256,9 +256,9 @@ Only O2 (on foot) and O3/O7 (shop) need extra logic. That keeps the build inside
 | O2 | **Lost & Found** | 40 s (30–50) | **Exit when stopped**, walking, getting back in (the ring again) | On-foot segment, no ride. A **"back to cab" arrow** shows once the scarf is handed over; **Call cab** appears after ~10 s away from the cab | The O1 passenger's forgotten scarf is walked into the car-free park to its owner; you're back in the cab |
 | O3 | **First Upgrade** | 45 s (35–55) | **Spending:** a test drive through the gate first (baseline), then the garage opens with a free Engine Lv1, then beat the baseline (v1.3) | Shop, then an immediate "feel the difference" moment | Upgrade bought and the test-drive gate passed |
 | O4 | **Late for the Wedding** | 60 s (45–75) | **Tips = speed:** a steadily draining tip meter, par time; a stop at the jeweller for the rings (v1.2) | First time pressure | Delivered (tip scales with time; no fail) |
-| O5 | **Thrill Seeker** | 55 s (45–70) | **Drifting** (and the drift boost): the passenger tips per drift second ("Wheee!"). A one-time hint introduces the **Brake/handbrake** button. | Style/skill; a route full of corners | Delivered |
-| O6 | **Handle With Care** | 60 s (45–75) | **Smooth driving:** bumps and hard brakes cost tip; a bit more traffic; a balloon stop on the way (v1.3) | Opposite of O4/O5: slow and gentle. A **wobbling cake box** on the back seat shows every rough move (see below) | Delivered |
-| O7 | **Make It Yours** | 55 s (40–70, v1.2) | **Self-expression:** paint unlocks here; repaint the cab (v1.2: a colour is the goal) | Agency, self-expression (paint the cab), then a short **showcase drive** along the seafront road to a photo spot | Purchase made and showcase drive finished |
+| O5 | **Thrill Seeker** | 62 s (45–75, v1.4) | **Drifting** (and the drift boost): the passenger tips per drift second ("Wheee!"). A one-time hint introduces the **Brake/handbrake** button. | Style/skill; a route full of corners | Delivered |
+| O6 | **Handle With Care** | 62 s (45–75) | **Smooth driving:** bumps and hard brakes cost tip; a bit more traffic; a balloon stop on the way (v1.3) | Opposite of O4/O5: slow and gentle. A **wobbling cake box** on the back seat shows every rough move (see below) | Delivered |
+| O7 | **Make It Yours** | 58 s (40–70, v1.2) | **Self-expression:** paint unlocks here; repaint the cab (v1.2: a colour is the goal) | Agency, self-expression (paint the cab), then a short **showcase drive** along the seafront road to a photo spot | Purchase made and showcase drive finished |
 | O8 | **Rush Hour** | 90 s (fixed) | **Loop efficiency:** chain fares; passengers spawn close; a streak multiplier on tips | Score attack, time-boxed | The 90 s timer ends (goal $60; bonus scales, never fails) |
 | O9 | **Carpool** | 60 s (45–75, v1.2) | **Multi-stop routing:** two friends waiting together, two destinations, you pick the order | Planning / decision | Both dropped off |
 | O10 | **The Big Fare** | 70 s (45–90, v1.3) | **Mastery check:** a VIP with two errands (florist, gift shop), then the harbour at sunset; tip for speed and drift style (v1.2) | Spectacle: new area, sunset light, finale confetti | Delivered → end-of-shift summary → free roam |
@@ -341,7 +341,19 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - **Tip grace back** (§7): hold 0.9 × par, then a linear drain. O4 hurry par 70% → 60% of top speed, VIP 60% → 55%, par + 5 s per stop.
   - **Lv4 in O9–O10** (§7). O9 carpool 24 → 22 s fastest (at Lv4 a 24 s route didn't fit from 20% of pickups).
   - **Length kept above 10 min:** the routing fix makes O4 ~65 s instead of 90. O6 gets a balloon errand (26 s fastest; 27+ doubles back), O7's showcase fills to 25 s (was 23), O9's pickup 10–16 s (was 8–14), O10 31 s fastest (was 28). O10 range 45–90 s (target 70).
-- **Bot runs (v1.3):** same profiles and seeds. Active seconds, mean (min–max), * = the assist fired; "player~" = fast × 1.25:
+- **Phase 9 (v1.4, 2026-12-09): after the user's phase 8 phone run** (10:04 active, 11/11 in range, fps fine).
+  - **Carpool arrow across the water (O9):** not a wrong drop spot. Since phase 8 the camera's far plane is fitted to the fog; a drop-off far up the map lay past it, `Vector3.project` gave ndc.z > 1, and the edge arrow took that for "behind the camera" and mirrored itself (north became south, over the harbour). Driving closer brought the stop inside the far plane, so it "fixed itself". Fix: `projectForArrow` (`src/ui/edgeArrows.ts`) projects through view space and mirrors only behind the lens. Tests: the arrow points up the screen at a stop past the far plane; every kerb spot stands on a sidewalk with its zone on road reachable from spawn; during every guided ride each drop-off and errand target is on a reachable road tile, and a carpool shows two drop-off arrows until the first friend is out, then one.
+  - **Run length → ~11 min, with real stops (not padding):** O5 thrill seeker stops at the 🛹 skate shop and the 🍦 ice cream (three legs of corners to drift, 31 s; one stop led back at Lv2); O6 grandma also stops for 🕯️ candles (31 s, two stops); O7 the photographer adds a 🌅 lookout (fill 33 s); O9 the friends want 🍕 pizza first (guided), then both drop-offs in any order (24 s; pickup 8–13 s). The carpool planner takes errands before the pair, keeps both drop-offs leading on from the errand and falls back to the pair nearest the wanted length; the O9 assist drops a pending errand. Tried and rejected by the route tests: O1 22 s, O4 32 s, O5 one stop, O10 33 s (too long for the town at their caps, or the slow bot hit 90 s). O10 bonus $20 → $12 (longer rides pay more; Lv5 stays a post-game goal). Errand hints ≤ 4 words and every errand used (tested).
+  - **Bot runs (v1.4).** Active seconds, mean (min–max), * = assist; player~ = fast × 1.25:
+
+    | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
+    |---|---|---|---|---|---|---|---|---|
+    | fast | 42.2 (40–47) | 51.5 (50–52) | 56.9 (56–58) | 55.6 (54–58) | 50.9 (46–59) | 90 | 50.3 (48–54) | 53.1 (51–54) |
+    | human | 63.0 (61–66) | 77.1 (75–79)* | 85.2 (82–88)* | 81.9 (77–86)* | 65.5 (62–69) | 90 | 69.2 (66–72) | 77.1 (75–79)* |
+    | slow | 57.4 (54–63) | 73.0 (71–75) | 82.2 (76–86)* | 78.9 (78–80)* | 63.9 (59–68) | 90 | 74.2 (72–76)* | 78.9 (76–81)* |
+
+  - **Story runs:** fast 9:28 (was 8:54), human 13:09, slow 12:26; all end O10 with Lv4 everywhere. **Estimate:** the user ran 1.13 × the fast story in phase 8 (10:04 vs 8:54), so ~10:43, plus the five new stops, where people lose more time than the bot: **~10:50–11:00**. Per objective (fast × 1.13): O5 ~64, O6 ~63, O7 ~57, O9 ~57 s, all inside their ranges. The phone run decides.
+- **Bot runs (v1.3, superseded):** same profiles and seeds. Active seconds, mean (min–max), * = the assist fired; "player~" = fast × 1.25:
 
   | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
   |---|---|---|---|---|---|---|---|---|
@@ -493,6 +505,7 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - **Instancing + culling (`src/render/kitTownView.ts`):** one InstancedMesh per piece (18 draw calls for the town at any size). Instances are sorted by 3 × 3-tile sector; each frame the camera's ground rectangle (+10 m) picks the sectors, and only when that set changes are their instances copied into the meshes (no allocation). A tint key in the shared material gives each roof, crown and bush its own colour.
   - **Measured (headless Edge, 412 × 915 portrait):** gameplay views draw 27–60k triangles and 29–43 draw calls (max driving width 28 m: 59.6k / 31); the 150 m debug overview would draw 270k (not a gameplay view). Download +80 KB. Every placed instance together is 258k triangles, which is why per-sector culling is needed.
   - **Preload:** the intro waits for the kit (small loading bar; 0.7 s on localhost). After `loadTimeoutSec` (6 s) or on any load error the greybox town is used and a late kit is ignored, so nothing pops mid-game. First input still counts from page open.
+  - **Road edge = collision edge (v1.4, phase 9):** the whole 10 m road tile is drivable, but the kit drew a 1 m sidewalk on each closed side, so the cab and traffic looked like they drove on the pavement (worst on the harbour). `town_build.py` now flattens road pieces to one plane and draws that strip as a darker asphalt edge band; the kerb is the next tile's own edge: building slabs, a stone quay coping on the water tiles (0.9 m, 35 cm high), a low kerb before the tree belt, the park hedge. Plazas (drivable) are paved like a car park (lighter asphalt, painted bays), no longer sidewalk beige. Traffic lanes 2.9 → 2.7 m, so cars stay clear of the edge band (tested).
   - **Not yet:** landmarks (garage and harbour still greybox boxes), driver, passengers, traffic cars.
 - **Pipeline:**
   1. Hero assets are modeled in Blender via Blender MCP. Kit assets are imported into Blender and re-pointed to the palette. Both end up on one shared palette material.
@@ -559,6 +572,11 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v1.4 · 2026-12-09 (phase 9, part A: from the user's phase 8 phone run)**
+  - Fix: O9 drop-off arrow pointed across the water (edge arrows mirrored past the far plane). Tests for drop spots and both carpool arrows.
+  - §13 road edge = collision edge: kit sidewalk strip → darker asphalt edge, quay, tree-belt kerb, paved plazas, traffic lane 2.7 m.
+  - §9 run length ~11 min with real stops: O5 skate shop + ice cream, O6 candles, O7 lookout, O9 pizza; O10 bonus $12; bot and story numbers.
 
 - **v1.3 · 2026-12-08 (phase 8, part B: town art)**
   - §13 the town from Kenney CC0 kits: roads, houses, trees, props as one 80 KB GLB; instanced per piece with per-sector culling; dressing from the tile map (tested); preload with a loading bar and a greybox fallback. Measured 27–60k triangles, 29–43 draw calls in gameplay views.

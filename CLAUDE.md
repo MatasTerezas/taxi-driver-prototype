@@ -159,4 +159,5 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Phase 7: tiers + garage locks, errand stops, tip drain, cake, VIP, traffic, emoji, bot profiles | DONE 2026-12-07 (tests + bots + headless browser; phone timed run pending); DESIGN v1.2 |
 | Phase 8A: O3 flow + soft lock, step guidance, routing fix, tip grace, Lv4 in O9–O10, timing | DONE 2026-12-08 (tests, bots, story runs, headless browser; phone timed run pending); DESIGN v1.3 |
 | Phase 8B: town environment from CC0 kits (roads, houses, trees, props) | DONE 2026-12-08 (tests, headless browser screenshots; phone check pending); DESIGN v1.3 §13 |
+| Phase 9A: carpool arrow fix, road edge art (quay, kerbs, plazas), run length ~11 min (new stops) | DONE 2026-12-09 (tests, bots, headless browser; phone timed run pending); DESIGN v1.4 |
 | Other assets (driver, passengers, landmarks, traffic cars) | NOT STARTED |
