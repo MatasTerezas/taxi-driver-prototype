@@ -117,16 +117,16 @@ taxi-driver-prototype/
 ├── wrong_routing/                          # the user's bug screenshots — gitignored, never edit or move
 ├── wrong_stuff/                            # the user's bug screenshots — gitignored, never edit or move (may delete once fixed)
 ├── index.html, package.json, tsconfig.json, vite.config.ts, .gitattributes
-├── art/                                    # Blender sources (*.blend, town_build.py, committed); raw exports *.raw.glb and kits/ (CC0 zips) gitignored
-├── public/assets/                          # optimized .glb (npm run assets:cab / assets:town: gltf-transform meshopt)
+├── art/                                    # Blender sources (*.blend, town_build.py, hero_build.py, committed); raw exports *.raw.glb and kits/ (CC0 zips) gitignored
+├── public/assets/                          # optimized .glb: cab, town (kit), hero (garage, characters, landmarks, cars) — npm run assets:cab / assets:town / assets:hero
 ├── src/
 │   ├── main.ts                             # wiring only: stage, game, views, input, HUD, loop, ?debug
-│   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map), townArt (kit pieces + dressing rules), rides (+ tip rules), shop (upgrades, paints, prices), ui, traffic, objectives (intro + O1–O10 as data, errands, level tiers)
+│   ├── config/                             # ALL tuning + data: car, camera, foot, input, juice, render (light/palette), town (map), townArt (kit pieces + dressing rules), heroArt (hero pieces, pivots, character looks, landmark placement), rides (+ tip rules), shop (upgrades, paints, prices), ui, traffic, objectives (intro + O1–O10 as data, errands, level tiers)
 │   ├── core/                               # math helpers, tile hash, fixed 60 Hz loop with interpolation
 │   ├── input/                              # joystick, keyboard, buttons → one InputState (pure logic in stickMath.ts, stickTracker.ts)
-│   ├── world/                              # town grid from data, circle-vs-tile collision, road graph (BFS routes, curb spots), town dressing (kit pieces from the map)
+│   ├── world/                              # town grid from data, circle-vs-tile collision, road graph (BFS routes, curb spots), town dressing (kit pieces from the map), landmarks (storefront + static landmark placement)
 │   ├── game/                               # pure sim: car controller, walker, enter ring, unstick, rides (R2), route guide (BFS path + polyline), guidance targets (arrows), tips/fare, garage (upgrades, purchase rules), shop gate, save, objectives (R4 state machine), traffic, floor model, timing log, Game (modes); bot.test.ts = headless bot runs + whole-story runs; guidance.test.ts = every objective step has an arrow and an on-road route
-│   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker, objective markers (coins, owner, test-drive gate), traffic, cake box, errand beacons + signs (shared signTexture), town kit loader + instanced kit town (sector culling), greybox town (base + fallback)
+│   ├── render/                             # three.js views: stage/lighting, town, cab (+ cabModel GLB loader), walker, ring, camera rig, tire marks, smoke, passengers, route, garage marker, objective markers (coins, owner, test-drive gate), traffic, cake box, errand beacons + signs (shared signTexture), town kit loader + instanced kit town (sector culling), greybox town (base + fallback), assetPack (GLB → named geometry), paletteMaterial (shared, tint key), characterRig (instanced character parts), landmarkView (storefronts + merged landmarks)
 │   ├── audio/                              # Web Audio wrapper (synth engine, squeal, SFX)
 │   ├── ui/                                 # DOM HUD: Brake/Exit, money + ride pill + coins, edge arrows, shop panel, goal hint, objective HUD (banner, hints, hand, card, Call cab)
 │   └── debug/                              # ?debug overlay + lil-gui (lazy chunk) + live timing table / export
@@ -160,4 +160,4 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Phase 8A: O3 flow + soft lock, step guidance, routing fix, tip grace, Lv4 in O9–O10, timing | DONE 2026-12-08 (tests, bots, story runs, headless browser; phone timed run pending); DESIGN v1.3 |
 | Phase 8B: town environment from CC0 kits (roads, houses, trees, props) | DONE 2026-12-08 (tests, headless browser screenshots; phone check pending); DESIGN v1.3 §13 |
 | Phase 9A: carpool arrow fix, road edge art (quay, kerbs, plazas), run length ~11 min (new stops) | DONE 2026-12-09 (tests, bots, headless browser; phone timed run pending); DESIGN v1.4 |
-| Other assets (driver, passengers, landmarks, traffic cars) | NOT STARTED |
+| Phase 9B: hero assets (garage, characters, errand storefronts + landmarks, traffic cars) from Blender | DONE 2026-12-09 (tests, build, headless screenshots, fallback checked; phone check + timed run pending); DESIGN v1.5 |

@@ -15,4 +15,4 @@ All pieces were recoloured to our palette, rescaled and merged per piece in Blen
 `art/town.blend`) and shipped as `public/assets/town.glb`. CC0 needs no attribution; this list is kept anyway,
 for honesty about what is ours. Thank you, Kenney.
 
-Everything else (the cab `art/cab.blend`, code, UI, sounds) was made for this project.
+Everything else was made for this project: the cab (`art/cab.blend`), the hero assets (garage, characters, errand storefronts, bakery, park and harbour landmarks, traffic cars: `art/hero_build.py`, `art/hero.blend`, phase 9), code, UI and sounds.

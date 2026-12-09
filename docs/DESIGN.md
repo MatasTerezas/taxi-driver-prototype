@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v1.4 · 2026-12-09 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"; v1.4 phase 9: carpool arrow fix, road edge art, a longer run with real stops, see §9 "Phase 9"). Decisions: §15; changes: Changelog.
+> v1.5 · 2026-12-09 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"; v1.4 phase 9: carpool arrow fix, road edge art, a longer run with real stops, see §9 "Phase 9"; v1.5 phase 9 hero assets: garage, characters, landmarks, traffic cars, see §13). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -353,6 +353,15 @@ All timings use **active play time** (paused time excluded, §11). Values live i
     | slow | 57.4 (54–63) | 73.0 (71–75) | 82.2 (76–86)* | 78.9 (78–80)* | 63.9 (59–68) | 90 | 74.2 (72–76)* | 78.9 (76–81)* |
 
   - **Story runs:** fast 9:28 (was 8:54), human 13:09, slow 12:26; all end O10 with Lv4 everywhere. **Estimate:** the user ran 1.13 × the fast story in phase 8 (10:04 vs 8:54), so ~10:43, plus the five new stops, where people lose more time than the bot: **~10:50–11:00**. Per objective (fast × 1.13): O5 ~64, O6 ~63, O7 ~57, O9 ~57 s, all inside their ranges. The phone run decides.
+  - **Garage turned to face the camera (v1.5, phase 9 part B):** the garage and its pad swapped rows (garage row 17, pad row 18), so the open bays and the roller doors face the camera from the pad; the O7 photographer moved with the pad (row 18). The changed routes made O10's three legs loop the whole town for some seeds (the human bot hit the 90 s end on every seed), so O10 is 29 s fastest again (was 31). Bot runs after the swap (same profiles and seeds):
+
+    | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
+    |---|---|---|---|---|---|---|---|---|
+    | fast | 42.2 (40–47) | 51.2 (49–52) | 55.7 (55–57) | 57.6 (56–61) | 51.1 (47–56) | 90 | 49.0 (44–54) | 51.3 (49–54) |
+    | human | 63.0 (61–66) | 77.1 (75–79)* | 85.4 (82–89)* | 80.3 (77–84)* | 65.3 (62–68) | 90 | 69.9 (66–72) | 76.6 (74–78)* |
+    | slow | 57.4 (54–63) | 73.0 (71–75) | 82.5 (76–90)* | 79.9 (79–82)* | 63.7 (63–65) | 90 | 76.4 (72–82)* | 80.4 (79–81)* |
+
+  - **Story runs (v1.5):** fast 9:24, human 13:15, slow 12:11; all end with Lv4 everywhere. In the human story run O6 reached its 90 s graceful end once (the per-objective runs stay under it). Estimate unchanged: fast × 1.13 ≈ 10:37 plus the stops, **~10:45–11:00**.
 - **Bot runs (v1.3, superseded):** same profiles and seeds. Active seconds, mean (min–max), * = the assist fired; "player~" = fast × 1.25:
 
   | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
@@ -506,11 +515,17 @@ All timings use **active play time** (paused time excluded, §11). Values live i
   - **Measured (headless Edge, 412 × 915 portrait):** gameplay views draw 27–60k triangles and 29–43 draw calls (max driving width 28 m: 59.6k / 31); the 150 m debug overview would draw 270k (not a gameplay view). Download +80 KB. Every placed instance together is 258k triangles, which is why per-sector culling is needed.
   - **Preload:** the intro waits for the kit (small loading bar; 0.7 s on localhost). After `loadTimeoutSec` (6 s) or on any load error the greybox town is used and a late kit is ignored, so nothing pops mid-game. First input still counts from page open.
   - **Road edge = collision edge (v1.4, phase 9):** the whole 10 m road tile is drivable, but the kit drew a 1 m sidewalk on each closed side, so the cab and traffic looked like they drove on the pavement (worst on the harbour). `town_build.py` now flattens road pieces to one plane and draws that strip as a darker asphalt edge band; the kerb is the next tile's own edge: building slabs, a stone quay coping on the water tiles (0.9 m, 35 cm high), a low kerb before the tree belt, the park hedge. Plazas (drivable) are paved like a car park (lighter asphalt, painted bays), no longer sidewalk beige. Traffic lanes 2.9 → 2.7 m, so cars stay clear of the edge band (tested).
-  - **Not yet:** landmarks (garage and harbour still greybox boxes), driver, passengers, traffic cars.
+  - **Hero assets (v1.5, phase 9 part B):** modelled in Blender via MCP (`art/hero_build.py` → `public/assets/hero.glb`, 200 KB, one file), on the same `Palette` material with the tint key. Preloaded with the town under the same loading bar; if the file fails, every view keeps its placeholder (tested by hiding the file: greybox garage, capsules, boxes, no stuck state).
+    - **Garage:** two open bays with a lift, tyres and a toolbox, cream pillars, an orange fascia and a gable roof with a big wrench; roller doors down while CLOSED (before O3), rolling up when it opens. The camera-facing 🔧 GARAGE / CLOSED sign now floats over the front roof slope (it left the top of the screen when higher). 2.4k triangles.
+    - **Characters:** one rig: torso, head, arm ×2 (shoulder pivot), leg ×2 (hip pivot), plus one accessory; ~680 triangles + 68–192. Shirt, hair and trousers are tinted per instance. Driver (cab cap), groom (bow tie, flower), thrill seeker (shades, quiff), grandma (bun, glasses, shawl), photographer (camera), VIP (top hat), carpool friends (beanies), regulars (palette swaps, some beanies), scarf owner (wears the scarf once it's back). Walk cycle (legs and arms swing in step with the bob), wave and hop-in kept. Passengers: one instanced mesh per part (~8 draw calls for all).
+    - **Errand storefronts:** errand stops are picked per ride, so the stop dresses up when it becomes the next errand: an awning in the shop's colour on the facade and a big icon prop on the sidewalk (ring, flowers, gifts, balloons, camera, quarter pipe, ice cream cone, telescope, birthday candle, pizza slice), popping in. On stops south of a road the house hides its own storefront from the 55° camera; the errand sign and beacon carry recognition there.
+    - **Static landmarks (one draw call):** the bakery front at the intro drop-off (awning + loaf sign), a fountain with benches on the park's NW tile (its kit dressing gives way), two harbour piers with a moored boat and crates, quay lamps and bollards. Placement is tested off the road.
+    - **Traffic cars:** hatchback, sedan and van, 1.9 m wide like the collision, pastel per car, no taxi cues; one instanced mesh per model.
+    - **Measured (headless Edge, 412 × 915, ?debug):** gameplay views 25–47 draw calls and 33–64k triangles with the hero assets (budget 80 / 100k). Download before first input: JS 215 KB gz (main) + 21 KB gz (glTF loader chunk) + models 77 + 26 + 200 KB, well inside the 3 MB budget.
 - **Pipeline:**
   1. Hero assets are modeled in Blender via Blender MCP. Kit assets are imported into Blender and re-pointed to the palette. Both end up on one shared palette material.
   2. Export `.glb` with transforms applied, Y-up, 1 unit = 1 m.
-  3. Run `gltf-transform` (meshopt, quantize, dedup, prune; no join/flatten/palette, so node names survive): `npm run assets:cab`, `npm run assets:town`.
+  3. Run `gltf-transform` (meshopt, quantize, dedup, prune; no join/flatten/palette, so node names survive): `npm run assets:cab`, `npm run assets:town`, `npm run assets:hero`.
   4. Put the result in `public/assets/`.
 
 ## 14. Scope: built first, cut first
@@ -572,6 +587,10 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 5. **Decision rule (§1):** applies to every open choice from now on.
 
 ## Changelog
+
+- **v1.5 · 2026-12-09 (phase 9, part B: hero assets)**
+  - §13 hero assets from Blender (one 200 KB GLB, placeholders as fallback): garage with open bays and roller doors, characters on one rig with named looks, errand storefronts for all 10 stops, bakery, park and harbour landmarks, three traffic cars. Measured 25–47 draw calls, 33–64k triangles.
+  - Map: garage and pad swapped so the bays face the camera; O7 photographer follows the pad; O10 29 s (was 31) after the swap; bot and story numbers in §9.
 
 - **v1.4 · 2026-12-09 (phase 9, part A: from the user's phase 8 phone run)**
   - Fix: O9 drop-off arrow pointed across the water (edge arrows mirrored past the far plane). Tests for drop spots and both carpool arrows.

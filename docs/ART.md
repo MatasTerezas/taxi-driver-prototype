@@ -41,23 +41,29 @@ Rules: saturation stays mid (pastel) except gameplay signals (cab, sign, route `
 - Cab: 3.96 × 2.18 × 2.0 m incl. bumpers/wheels (collision: two r = 1 m circles ±0.85 m). Road tile 10 m; lane ~5 m; door 2 m; people ~1.7 m (read bigger: heads 1.2× real).
 
 ## Triangle budgets (per asset, visible)
-Cab ~3k (built: **2,856**) · character ~800 · building ~1k · prop ≤ 300 · road tile ≤ 200. Scene ≤ 100k (DESIGN §12).
+Cab ~3k (built: **2,856**) · character ~800 (built: body 676 + one accessory 68–192) · building ~1k (garage built 2.4k: it is the one landmark building) · prop ≤ 300 (built 56–344) · traffic car ~1k (built 836–992) · road tile ≤ 200. Scene ≤ 100k (DESIGN §12).
 
 ## Naming, materials, nodes
 - **Kit pieces (town.glb):** one mesh per piece, named in `TOWN_PIECES` (`src/config/townArt.ts`): `Road_Straight`, `Road_Cross`, `Road_T`, `Road_Corner`, `Road_End`, `Lamp`, `House_A/H/I/M`, `Parasol`, `Tree_Round/Oak/Fat`, `Bush`, `Flowers_Red/Yellow`, `Rock`. Front faces +z (game); roads are 10 × 10 m tiles, 1 cm thick. The loader (`src/render/townKit.ts`) requires every name.
 - **Exactly two material names exist:** `Palette` (vertex colours, attribute `Color`, base colour from a Color Attribute node; everything) and `Paint` (cab body panels only, white base colour; the game sets its colour). No other materials, no textures.
 - Node names in PascalCase, fixed per asset type. Cab: `Cab` (root) → `Body` (Paint), `Trim`, `TaxiSign`, `Headlights`, `BrakeLights`, `Wheel_FL`/`Wheel_FR`/`Wheel_RL`/`Wheel_RR` (origin at the axle centre). The loader (`src/render/cabModel.ts`) requires these names.
-- Parts that never move separately and share `Palette` are merged in-engine into one draw call.
+- **Hero pieces (hero.glb, phase 9):** one mesh per name in `HERO_PIECES` (`src/config/heroArt.ts`), built by `art/hero_build.py`: `Garage_Body`, `Garage_Door` (rolls about the bay top); `Char_Torso`, `Char_Head`, `Char_Arm` (pivot: shoulder), `Char_Leg` (pivot: hip) and `Acc_TopHat/Cap/Bun/Bowtie/Shades/Camera/Beanie/Scarf`; `Shop_Awning`, `Prop_Ring/Flowers/Gift/Balloons/Camera/Skate/IceCream/Telescope/Candle/Pizza/Bread`, `Park_Fountain`, `Park_Bench`, `Harbour_Pier/Boat/Crates/Lamp/Bollard`; `Car_Hatch`, `Car_Sedan`, `Car_Van`. Geometry stays in model space (pivots from `heroArt.ts` are applied in game). A missing name only keeps that view's placeholder.
+- **Tint key:** pure white vertices (`#FFFFFF`, never used as a real colour) take the instance colour in game: kit roofs and tree crowns, character shirts / hair / trousers, the beanie, the awning stripes, boat hulls, traffic car bodies. One material (`src/render/paletteMaterial.ts`) for the kit and the hero assets.
+- Parts that never move separately and share `Palette` are merged in-engine into one draw call (the static landmarks: one mesh).
 
 ## Pipeline
 1. Model in Blender (MCP); save `art/<asset>.blend` (committed).
 2. Export glTF binary: selected hierarchy, Y up, apply modifiers, vertex colours from material → `art/<asset>.raw.glb` (gitignored).
-3. `npm run assets:cab` / `npm run assets:town` (gltf-transform optimize: meshopt + quantize, no join/flatten/palette/simplify) → `public/assets/<asset>.glb`.
+3. `npm run assets:cab` / `npm run assets:town` / `npm run assets:hero` (gltf-transform optimize: meshopt + quantize, no join/flatten/palette/simplify) → `public/assets/<asset>.glb`.
    - **Town kit (phase 8):** zips in `art/kits/<pack>/` (gitignored), unpacked to `x/`; run `art/town_build.py` in Blender (MCP: `exec(open(...).read())`). It samples each face's atlas colour, remaps it to this palette by role, drops ground-facing faces, scales to metres (origin base centre) and writes `art/town.blend` + `art/town.raw.glb`.
+   - **Hero assets (phase 9):** run `art/hero_build.py` in Blender (MCP: `HERO_REPO = r"<repo>"; exec(open(HERO_REPO + r"\art\hero_build.py").read())`). Everything is built from bevelled primitives on `Palette`, so a rebuild is one call; it writes `art/hero.blend` + `art/hero.raw.glb` and prints triangles and sizes per piece. 200 KB shipped.
 4. In game: the placeholder shows first; the model swaps in when loaded and the placeholder stays if loading fails.
 
+## Hero assets (phase 9, 2026-12-09): modelled, not from kits
+CC0 first: the kits in use (Kenney City and Nature) have no garage, no characters with separate limbs and no errand icons, and every errand needed its own prop anyway. The candidate car packs (Kenney Car Kit, Quaternius Cars, table below) were not downloaded: three cars built from the same bevelled primitives as everything else were quicker than re-pointing another kit to the palette, and they share the cab's chunky language without its taxi cues. So the garage, characters, storefront props, landmarks and traffic cars were modelled in Blender via MCP (original, nothing to credit). Kit houses stay the shops: a stop gets an awning in its colour and an icon prop on the sidewalk, no new buildings.
+
 ## CC0 kits: used (phase 8, 2026-12-08)
-Kenney City Kit Roads 2.2, Suburban 2.0, Commercial 2.1 (parasol only) and Nature Kit 2.1: licenses re-checked on each official page and in each zip's License.txt; listed in `docs/CREDITS.md`. Picked for the cosy suburban look (houses read as roofs from the game camera) and low triangle counts (houses 716–1,109, trees 48–170, road tiles 40–114). Commercial towers and the Car Kit are not used yet (traffic cars come later). Planters were dropped: every free paved spot in the map is drivable.
+Kenney City Kit Roads 2.2, Suburban 2.0, Commercial 2.1 (parasol only) and Nature Kit 2.1: licenses re-checked on each official page and in each zip's License.txt; listed in `docs/CREDITS.md`. Picked for the cosy suburban look (houses read as roofs from the game camera) and low triangle counts (houses 716–1,109, trees 48–170, road tiles 40–114). Commercial towers and the Car Kit are not used (phase 9 traffic cars were modelled, see above). Planters were dropped: every free paved spot in the map is drivable.
 
 ## CC0 kits: candidates (licenses checked on the official pages, 2026-12-05)
 Kenney's support page: "all game assets on the asset pages are public domain licensed (CC0)". Each Quaternius page below shows "CC0".
