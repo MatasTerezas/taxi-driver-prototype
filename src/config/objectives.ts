@@ -50,8 +50,11 @@ export const PLACES = {
    * Was col 25, row 5.5 (~42 s flat out with the slower tiered cab).
    */
   speedGate: { col: 16, row: 2.5 },
-  /** O7 photographer: the kerb just east of the garage pad, so the showcase starts as the shop closes. */
-  photographer: { col: 16.7, row: 17 },
+  /**
+   * O7 photographer: the kerb just east of the garage pad, so the showcase starts as the shop closes. Phase 9:
+   * the pad moved south of the garage (row 18), so the garage's open bay faces the camera.
+   */
+  photographer: { col: 16.7, row: 18 },
 } as const;
 
 export type PlaceId = keyof typeof PLACES;
@@ -721,7 +724,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnMax: 0,
       // Two labelled stops for the VIP (florist, gift shop), then the harbour.
       // 31 s (phase 8, was 28): the whole game stays over 10 minutes after the routing fix (O4 no longer 90 s).
-      dest: { kind: 'duration', fastestSec: 31, errands: ['florist', 'giftShop'], endNear: 'seafront' },
+      // 29 s (phase 9): with the garage row swap the three legs can loop the whole town; at 31 s a 60%-stick
+      // driver hit the 90 s end on every seed.
+      dest: { kind: 'duration', fastestSec: 29, errands: ['florist', 'giftShop'], endNear: 'seafront' },
     },
     garage: 'all',
     maxLevels: LV4,

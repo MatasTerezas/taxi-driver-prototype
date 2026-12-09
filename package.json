@@ -11,7 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "assets:cab": "gltf-transform optimize art/cab.raw.glb public/assets/cab.glb --compress meshopt --join false --flatten false --instance false --palette false --simplify false --texture-compress false",
-    "assets:town": "gltf-transform optimize art/town.raw.glb public/assets/town.glb --compress meshopt --join false --flatten false --instance false --palette false --simplify false --texture-compress false"
+    "assets:town": "gltf-transform optimize art/town.raw.glb public/assets/town.glb --compress meshopt --join false --flatten false --instance false --palette false --simplify false --texture-compress false",
+    "assets:hero": "gltf-transform optimize art/hero.raw.glb public/assets/hero.glb --compress meshopt --join false --flatten false --instance false --palette false --simplify false --texture-compress false"
   },
   "dependencies": {
     "lil-gui": "^0.21.0",

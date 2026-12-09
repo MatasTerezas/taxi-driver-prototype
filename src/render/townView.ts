@@ -27,8 +27,9 @@ interface TreeSpec {
  * `kit` (phase 8): only the base the kit pieces sit on (ground, sidewalk slabs, park, plaza, garage pad and
  * building, water); roads, houses and trees then come from the kit (`KitTownView`). Without it this is the
  * full greybox, which is also the fallback when the kit can't load (DESIGN §10).
+ * `garageModel` (phase 9): the Blender garage stands on the garage tiles (GarageView), so no greybox block.
  */
-export function buildTownView(grid: TownGrid, kit = false): THREE.Group {
+export function buildTownView(grid: TownGrid, kit = false, garageModel = false): THREE.Group {
   const group = new THREE.Group();
   group.name = 'town';
   const ts = grid.tileSize;
@@ -94,6 +95,7 @@ export function buildTownView(grid: TownGrid, kit = false): THREE.Group {
           const size = ts - inset * 2;
           const isGarage = rule.kind === 'garage';
           if (kit && !isGarage) break; // a kit house stands on the slab
+          if (isGarage && garageModel) break;
           const height = isGarage ? L.garageHeight : L.buildingMinHeight + h0 * (L.buildingMaxHeight - L.buildingMinHeight);
           const colors = palette.buildings;
           const color = isGarage ? palette.garage : (colors[Math.floor(hash(col, row, 1) * colors.length)] ?? palette.sidewalk);

@@ -92,11 +92,13 @@ export const garageSignTuning = {
   width: 7.5,
   height: 2.8,
   /**
-   * Height above the ground, m. The sign stands on the garage's front wall (the pad's south edge), and the
-   * pad is entered from the north, so a low sign would sit at the bottom of a portrait screen under the
-   * buttons. At the 55° camera pitch, 12 m up shows it over the pad's north half, clear of a cab on the road.
+   * Height above the ground, m, and how far south of the garage's centre it floats. Phase 9: the garage stands
+   * north of its pad (its open bay faces the camera), and the sign hangs over its front roof slope, clear of
+   * the 6.4 m ridge. Over the ridge itself (or higher) it left the top of a portrait screen with the cab on the
+   * road just south of the pad (headless shot b1-garage-closed-sign).
    */
-  elevation: 12,
+  elevation: 7.6,
+  forward: 2.6,
   /**
    * Fully opaque until the cab or driver is this close to the pad centre, m (≈ inside the pad); then it fades
    * to `minOpacity` at the centre so it never covers the cab or the shop panel. Far away it always reads.

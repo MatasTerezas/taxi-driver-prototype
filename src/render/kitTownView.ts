@@ -53,9 +53,10 @@ export class KitTownView {
     private readonly grid: TownGrid,
     geometries: ReadonlyMap<TownPiece, THREE.BufferGeometry>,
     placements: readonly Placement[],
+    garageModel = false,
   ) {
     this.root.name = 'kit-town';
-    this.root.add(buildTownView(grid, true));
+    this.root.add(buildTownView(grid, true, garageModel));
     const S = townArt.sectorTiles;
     this.sectorsX = Math.ceil(grid.cols / S);
     this.sectorsZ = Math.ceil(grid.rows / S);

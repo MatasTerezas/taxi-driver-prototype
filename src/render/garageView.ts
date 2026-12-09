@@ -1,7 +1,10 @@
 import * as THREE from 'three';
+import { heroArt, type HeroPiece } from '../config/heroArt';
 import { palette } from '../config/render';
+import { TOWN_LOOK } from '../config/town';
 import type { GarageSignTuning } from '../config/ui';
 import type { TownGrid } from '../world/townGrid';
+import { heroMaterial } from './assetPack';
 import { signTexture } from './signTexture';
 
 const padVertex = /* glsl */ `
@@ -33,8 +36,10 @@ void main() {
 `;
 
 /**
- * The garage landmark marker (DESIGN §7 goal visibility): a camera-facing sign over the garage and a
- * marching border on the pad. Both pulse once an upgrade is affordable. Two draw calls, no per-frame allocation.
+ * The garage landmark (DESIGN §7 goal visibility): a camera-facing sign over the garage and a marching border on
+ * the pad, both pulsing once an upgrade is affordable; with the hero model (phase 9, B1) the Blender garage too,
+ * whose roller doors are down while the garage is CLOSED (before O3) and roll up when it opens. Four draw calls,
+ * no per-frame allocation.
  */
 export class GarageView {
   readonly root = new THREE.Group();
@@ -56,6 +61,12 @@ export class GarageView {
   };
   private time = 0;
   private hot = 0;
+  /** Garage tiles: centre and front (south) edge. */
+  private readonly garageX: number;
+  private readonly garageZ: number;
+  private door: THREE.Mesh | null = null;
+  /** 0 = closed, 1 = rolled up. */
+  private doorOpen = 1;
 
   constructor(
     grid: TownGrid,
@@ -75,6 +86,20 @@ export class GarageView {
       }
     }
     if (!Number.isFinite(minC)) throw new Error('Town map has no garage pad (G)');
+    let gx = 0;
+    let gz = 0;
+    let gn = 0;
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        if (grid.rule(c, r)?.kind !== 'garage') continue;
+        gx += grid.centerX(c);
+        gz += grid.centerZ(r);
+        gn++;
+      }
+    }
+    if (!gn) throw new Error('Town map has no garage (H)');
+    this.garageX = gx / gn;
+    this.garageZ = gz / gn;
     const x0 = grid.colMinX(minC);
     const z0 = grid.rowMinZ(minR);
     const w = (maxC - minC + 1) * grid.tileSize;
@@ -93,15 +118,44 @@ export class GarageView {
     pad.renderOrder = 2;
     this.pad = pad;
 
-    // The sign stands on the garage's front wall (the pad's south edge) and reads through buildings.
-    // A landmark: fully readable whenever it is on screen. Only with the player on the pad does it fade
-    // (the pad border and the shop take over), so it never covers the cab or the panel.
+    // The sign floats over the garage (phase 9: north of the pad) and reads through buildings. A landmark:
+    // fully readable whenever it is on screen. Only with the player on the pad does it fade (the pad border
+    // and the shop take over), so it never covers the cab or the panel.
     this.openTex = signTexture('\u{1F527} GARAGE', palette.garage);
     this.signMat = new THREE.MeshBasicMaterial({ map: this.openTex, transparent: true, depthTest: false, depthWrite: false });
     this.sign = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.signMat);
-    this.sign.position.set(this.padX, t.elevation, this.padZ + d * 0.5);
+    this.sign.position.set(this.garageX, t.elevation, this.garageZ + t.forward);
     this.sign.renderOrder = 6;
     this.root.add(pad, this.sign);
+  }
+
+  /**
+   * The Blender garage (hero.glb): replaces the greybox garage block (the town view leaves it out when this is
+   * available). Its doors start in the current open/closed state, then roll.
+   */
+  useModel(pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): boolean {
+    const body = pieces.get('Garage_Body');
+    const door = pieces.get('Garage_Door');
+    if (!body || !door) return false;
+    const y = TOWN_LOOK.curbHeight;
+    const mat = heroMaterial();
+    const b = new THREE.Mesh(body, mat);
+    b.position.set(this.garageX, y, this.garageZ);
+    // The door rolls about the top of the bay: geometry hangs below its origin.
+    const top = heroArt.garage.doorTop;
+    door.translate(0, -top, 0);
+    this.door = new THREE.Mesh(door, mat);
+    this.door.position.set(this.garageX, y + top, this.garageZ);
+    this.doorOpen = this.open ? 1 : 0;
+    this.applyDoor();
+    this.root.add(b, this.door);
+    return true;
+  }
+
+  private applyDoor(): void {
+    if (!this.door) return;
+    const k = this.doorOpen * this.doorOpen * (3 - 2 * this.doorOpen);
+    this.door.scale.y = 1 - (1 - heroArt.garage.doorRolled) * k;
   }
 
   /**
@@ -110,6 +164,11 @@ export class GarageView {
    */
   update(frameDt: number, open: boolean, affordable: boolean, camQuat: THREE.Quaternion, playerX: number, playerZ: number): void {
     const t = this.t;
+    if (this.time === 0 && this.door) {
+      // First frame: the doors start as the garage is (a resumed save past O3 doesn't watch them open).
+      this.doorOpen = open ? 1 : 0;
+      this.applyDoor();
+    }
     this.time += frameDt;
     if (open !== this.open) {
       this.open = open;
@@ -117,6 +176,14 @@ export class GarageView {
       this.signMat.map = open ? this.openTex : this.closedTex;
       this.signMat.needsUpdate = true;
       this.pad.visible = open;
+    }
+    if (this.door) {
+      const want = open ? 1 : 0;
+      if (this.doorOpen !== want) {
+        const step = heroArt.garage.doorSpeed * frameDt;
+        this.doorOpen = want > this.doorOpen ? Math.min(want, this.doorOpen + step) : Math.max(want, this.doorOpen - step);
+        this.applyDoor();
+      }
     }
     const k = Math.min(1, Math.hypot(playerX - this.padX, playerZ - this.padZ) / t.fadeRadius);
     this.signMat.opacity = t.minOpacity + (1 - t.minOpacity) * k * k;

@@ -11,6 +11,7 @@ import { FREE_ROAM_CARD } from './config/objectives';
 import { trafficTuning } from './config/traffic';
 import { cakeTuning, garageSignTuning, hudTuning, objectiveViewTuning, rideViewTuning } from './config/ui';
 import { TILE_RULES, TILE_SIZE, TOWN_MAP } from './config/town';
+import { HERO_PIECES, heroArt, type HeroPiece } from './config/heroArt';
 import { townArt } from './config/townArt';
 import { FixedLoop } from './core/loop';
 import { clamp, clamp01, lerp } from './core/math';
@@ -102,43 +103,51 @@ import('./render/cabModel')
     (parts) => carView.useModel(parts),
     (err: unknown) => console.warn('[cab] Blender model unavailable, keeping the placeholder:', err),
   );
-// The town (phase 8): the kit is preloaded before the intro starts (the 15 s first-input budget counts load
-// time, DESIGN §8), with a small loading bar. If it fails or takes longer than `loadTimeoutSec`, the greybox
-// town is used instead and a late kit is ignored, so the town never pops mid-game (DESIGN §10).
+// The town (phase 8) and the hero assets (phase 9) are preloaded together before the intro starts (the 15 s
+// first-input budget counts load time, DESIGN §8), under one small loading bar. If the kit fails or the pair
+// takes longer than `loadTimeoutSec`, the greybox town is used and late files are ignored, so nothing pops
+// mid-game (DESIGN §10). A missing hero piece only keeps that view's placeholder.
 const townRoot = new THREE.Group();
 let kitTown: KitTownView | null = null;
 const loadingBar = el('loading');
 const loadingFill = el('loading-fill');
 const townReady = new Promise<void>((resolve) => {
   let settled = false;
-  const useGreybox = (why: unknown): void => {
+  const frac = [0, 0];
+  const progress = (i: number) => (f: number) => {
+    frac[i] = f;
+    loadingFill.style.width = `${Math.round(((frac[0] ?? 0) + (frac[1] ?? 0)) * 50)}%`;
+  };
+  const hero = import('./render/assetPack')
+    .then(({ loadPieces }) => loadPieces(`${import.meta.env.BASE_URL}${heroArt.url}`, HERO_PIECES, progress(1)))
+    .catch((err: unknown) => {
+      console.warn('[hero] assets unavailable, keeping the placeholders:', err);
+      return new Map<HeroPiece, THREE.BufferGeometry>();
+    });
+  const useHero = (pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): boolean => garageView.useModel(pieces);
+  const useGreybox = (why: unknown, pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry> = new Map()): void => {
     if (settled) return;
     settled = true;
     console.warn('[town] kit unavailable, using the greybox town:', why);
-    townRoot.add(buildTownView(grid));
+    townRoot.add(buildTownView(grid, false, useHero(pieces)));
     resolve();
   };
   const timer = setTimeout(() => useGreybox(`timeout after ${townArt.loadTimeoutSec} s`), townArt.loadTimeoutSec * 1000);
-  import('./render/townKit')
-    .then(({ loadTownKit }) =>
-      loadTownKit(`${import.meta.env.BASE_URL}${townArt.url}`, (frac) => {
-        loadingFill.style.width = `${Math.round(frac * 100)}%`;
-      }),
-    )
-    .then(
-      (pieces) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        kitTown = new KitTownView(grid, pieces, dressTown(grid));
-        townRoot.add(kitTown.root);
-        resolve();
-      },
-      (err: unknown) => {
-        clearTimeout(timer);
-        useGreybox(err);
-      },
-    );
+  const kit = import('./render/townKit').then(({ loadTownKit }) => loadTownKit(`${import.meta.env.BASE_URL}${townArt.url}`, progress(0)));
+  Promise.all([kit, hero]).then(
+    ([pieces, heroPieces]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      kitTown = new KitTownView(grid, pieces, dressTown(grid), useHero(heroPieces));
+      townRoot.add(kitTown.root);
+      resolve();
+    },
+    (err: unknown) => {
+      clearTimeout(timer);
+      void hero.then((heroPieces) => useGreybox(err, heroPieces));
+    },
+  );
 });
 stage.scene.add(
   townRoot,
