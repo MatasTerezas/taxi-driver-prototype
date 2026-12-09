@@ -80,7 +80,9 @@ export function buildTownView(grid: TownGrid, kit = false): THREE.Group {
           if (!kit) addLaneDashes(grid, col, row, cx, cz, boxes);
           break;
         case 'plaza':
-          boxes.push({ x: cx, y: 0, z: cz, sx: ts, sy: 0.02, sz: ts, color: palette.sidewalk });
+          // Drivable, so paved like a car park, never sidewalk beige (phase 9).
+          boxes.push({ x: cx, y: 0, z: cz, sx: ts, sy: 0.02, sz: ts, color: palette.plaza });
+          addParkingBays(grid, col, row, cx, cz, boxes);
           break;
         case 'garagePad':
           boxes.push({ x: cx, y: 0, z: cz, sx: ts, sy: 0.03, sz: ts, color: palette.garagePad });
@@ -124,6 +126,7 @@ export function buildTownView(grid: TownGrid, kit = false): THREE.Group {
           break;
         case 'trees':
           boxes.push({ x: cx, y: 0, z: cz, sx: ts, sy: 0.05, sz: ts, color: palette.grass });
+          addEdgeKerbs(grid, col, row, cx, cz, L.edgeKerbDepth, 0, L.curbHeight, boxes);
           for (let i = 0; i < (kit ? 0 : L.treesPerEdgeTile); i++) {
             trees.push({
               x: cx + (hash(col, row, 3 + i) - 0.5) * ts * 0.8,
@@ -134,6 +137,8 @@ export function buildTownView(grid: TownGrid, kit = false): THREE.Group {
           }
           break;
         case 'water':
+          // The quay: stone coping on the water's side of the line, where the cab stops (phase 9).
+          addEdgeKerbs(grid, col, row, cx, cz, L.quayDepth, L.groundY, L.quayTop, boxes);
           // One box per horizontal run (below): side faces of neighbouring boxes left sparkling seams.
           if (grid.rule(col - 1, row)?.kind === 'water') break;
           {
@@ -167,6 +172,55 @@ function addLaneDashes(grid: TownGrid, col: number, row: number, cx: number, cz:
     }
   }
 }
+
+/**
+ * A kerb strip `depth` m into this (solid) tile along every side that faces a drivable tile, from `y0` up to
+ * `top` (phase 9: the drawn road edge is the collision edge). Quay on the harbour, kerb before the trees.
+ */
+function addEdgeKerbs(grid: TownGrid, col: number, row: number, cx: number, cz: number, depth: number, y0: number, top: number, out: BoxSpec[]): void {
+  const half = grid.tileSize / 2;
+  const ts = grid.tileSize;
+  for (const [dc, dr] of SIDES4) {
+    if (!grid.isDrivable(col + dc, row + dr)) continue;
+    const o = half - depth / 2;
+    out.push({
+      x: cx + dc * o,
+      y: y0,
+      z: cz + dr * o,
+      sx: dc !== 0 ? depth : ts,
+      sy: top - y0,
+      sz: dr !== 0 ? depth : ts,
+      color: palette.quay,
+    });
+  }
+}
+
+/** Painted bays on a plaza: stripes square to each side that faces a kerb (not open to the road). */
+function addParkingBays(grid: TownGrid, col: number, row: number, cx: number, cz: number, out: BoxSpec[]): void {
+  const L = TOWN_LOOK;
+  const half = grid.tileSize / 2;
+  const reach = half - L.bayStripeLength / 2;
+  const n = Math.floor(grid.tileSize / L.bayStripeSpacing);
+  for (const [dc, dr] of SIDES4) {
+    if (grid.isDrivable(col + dc, row + dr)) continue;
+    for (let i = 0; i <= n; i++) {
+      const along = -half + i * L.bayStripeSpacing;
+      if (Math.abs(along) > half - 0.05) continue;
+      out.push(
+        dc !== 0
+          ? { x: cx + dc * reach, y: 0, z: cz + along, sx: L.bayStripeLength, sy: 0.03, sz: L.laneDashWidth * 0.6, color: palette.laneMark }
+          : { x: cx + along, y: 0, z: cz + dr * reach, sx: L.laneDashWidth * 0.6, sy: 0.03, sz: L.bayStripeLength, color: palette.laneMark },
+      );
+    }
+  }
+}
+
+const SIDES4: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
 
 /** Hedges on park edges that face something else, each with a walking gap in the middle. */
 function addHedges(grid: TownGrid, col: number, row: number, cx: number, cz: number, out: BoxSpec[]): void {

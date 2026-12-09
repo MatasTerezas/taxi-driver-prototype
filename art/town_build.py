@@ -44,11 +44,16 @@ PIECES = {
 }
 
 KEY = (1.0, 1.0, 1.0)
-# Road atlas swatches -> asphalt / sidewalk / lane mark (ART.md palette).
+# Road atlas swatches -> asphalt / road edge / lane mark (ART.md palette).
+# Phase 9: the kit's 1 m sidewalk strip along a road tile's closed sides is drivable in the game (the whole
+# 10 m tile is road; the kerb is the next tile's slab, quay or hedge), so it is drawn as a darker asphalt edge
+# band (#4A4E5B), and the kit's inner gutter band becomes plain asphalt. Roads are flattened to one plane
+# (ROAD_FLAT), so no curb face stands up inside the drivable area.
 ROAD = {
-    "#7D829C": "#5C6170", "#666B80": "#555968", "#515566": "#4A4E5B", "#BDC6EE": "#D9D2C4", "#A0A8C9": "#D2CABC",
+    "#7D829C": "#5C6170", "#666B80": "#555968", "#515566": "#555968", "#BDC6EE": "#4A4E5B", "#A0A8C9": "#4A4E5B",
     "#A8B0D3": "#F3EFE2", "#B3BBE0": "#F3EFE2", "#9299B7": "#C9C1B3", "#8E95B3": "#C9C1B3",
 }
+ROAD_FLAT = True
 
 
 def hx(h):
@@ -189,6 +194,16 @@ def build_piece(name, pack, fn, rule):
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
     down = [f for f in bm.faces if f.normal.z < -0.99 and min(v.co.z for v in f.verts) < 1e-3]
     bmesh.ops.delete(bm, geom=down, context="FACES")
+    if ROAD_FLAT and name.startswith("Road"):
+        # one plane: the curb's side faces collapse and are dropped, the sidewalk top drops to road level
+        for v in bm.verts:
+            v.co.z = 0.0
+        bm.normal_update()
+        flat = [f for f in bm.faces if f.calc_area() < 1e-6 or f.normal.z < 0.5]
+        bmesh.ops.delete(bm, geom=flat, context="FACES")
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+        loose = [v for v in bm.verts if not v.link_faces]
+        bmesh.ops.delete(bm, geom=loose, context="VERTS")
     bmesh.ops.dissolve_limit(bm, angle_limit=0.0175, verts=bm.verts, edges=bm.edges, delimit={"MATERIAL"})
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bm.to_mesh(me)

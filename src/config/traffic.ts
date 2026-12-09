@@ -10,11 +10,12 @@ export const trafficTuning = {
   speed: 7.5,
   accel: 6,
   /**
-   * Lane centre, m right of the road's centre line (roads are 10 m wide). Phase 7: 2.9 (was 2.4), so a cab
-   * driving the route line down the centre passes traffic both ways with ~0.75 m to spare (cab half-width 1.0
-   * + car 1.15 = 2.15); the cars still keep ~0.9 m off the curb. Tested in traffic.test.ts.
+   * Lane centre, m right of the road's centre line (roads are 10 m wide). Phase 9: 2.7 (phase 7: 2.9), so the
+   * body (to 3.85 m) stays clear of the road's darker 1 m edge band and reads as in lane, not hugging the kerb;
+   * a cab on the centre line still passes with 0.55 m to spare (cab half-width 1.0 + car 1.15 = 2.15). Tested
+   * in traffic.test.ts.
    */
-  laneOffset: 2.9,
+  laneOffset: 2.7,
   /**
    * Yield: the cab (or anything) within this far ahead, m, and this close to the lane centre, m, makes the car
    * brake to a stop. 2.6 > 2.15 (the bodies' half-widths), so it stops for anything that would touch it,

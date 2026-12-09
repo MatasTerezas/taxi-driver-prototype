@@ -91,4 +91,15 @@ export const TOWN_LOOK = {
    */
   groundY: -0.1,
   waterTop: 0.03,
+  /**
+   * Phase 9: the whole road tile is drivable, so the visible edge of the road must be the next tile's edge.
+   * Water and the tree belt get a kerb strip on their side of the line (the cab bumps into it right where it
+   * stands): a stone quay coping on the harbour, a low kerb before the trees. Depth into the tile and top, m.
+   */
+  quayDepth: 0.9,
+  quayTop: 0.35,
+  edgeKerbDepth: 0.6,
+  /** Plaza parking bays (phase 9): stripes along a plaza side that faces a kerb, m. */
+  bayStripeLength: 2.6,
+  bayStripeSpacing: 2.5,
 };

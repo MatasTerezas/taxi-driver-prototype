@@ -88,6 +88,7 @@ describe('traffic fairness (DESIGN §9 O6, phase 7): a cab on the route line pas
     expect(trafficTuning.laneOffset - half).toBeGreaterThanOrEqual(0.5);
     expect(trafficTuning.yieldHalfWidth).toBeGreaterThan(half);
     expect(trafficTuning.yieldHalfWidth).toBeLessThan(trafficTuning.laneOffset);
-    expect(trafficTuning.laneOffset + trafficTuning.radius).toBeLessThan(TILE_SIZE / 2 - 0.5);
+    // Phase 9: clear of the road's darker 1 m edge band (art/town_build.py), so cars read as in lane.
+    expect(trafficTuning.laneOffset + trafficTuning.radius).toBeLessThanOrEqual(TILE_SIZE / 2 - 1);
   });
 });

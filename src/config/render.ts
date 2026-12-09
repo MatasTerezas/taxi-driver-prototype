@@ -53,6 +53,10 @@ export const palette = {
   asphalt: 0x5c6170,
   laneMark: 0xf3efe2,
   sidewalk: 0xd9d2c4,
+  /** Plaza paving (phase 9): drivable, so asphalt-like and lighter than the road, never sidewalk beige. */
+  plaza: 0x6c7080,
+  /** Harbour quay coping and edge kerbs (phase 9): where the road meets water or the tree belt. */
+  quay: 0xb9b2a6,
   grass: 0x9dcf7a,
   parkGrass: 0x8cc96b,
   hedge: 0x5e9e4c,
