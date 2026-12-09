@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { townArt, TOWN_PIECES, type TownPiece } from '../config/townArt';
 import type { Placement } from '../world/townDressing';
 import type { TownGrid } from '../world/townGrid';
+import { paletteMaterial } from './paletteMaterial';
 import { buildTownView } from './townView';
 
 /** One kit piece: a GPU-instanced mesh, fed from its placements sorted by sector. */
@@ -12,26 +13,6 @@ interface PieceInstances {
   cols: Float32Array;
   /** start[s] .. start[s + 1] = this piece's instances in sector s. */
   start: Int32Array;
-}
-
-/**
- * Shared kit material (the `Palette` material of ART.md): vertex colours, and the tint key. Kit vertices coloured
- * pure white take the instance's colour (house roofs, tree crowns, bushes); every other colour is kept as
- * modelled, so a few models give a varied town in one draw call each.
- */
-function kitMaterial(): THREE.MeshLambertMaterial {
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <color_vertex>',
-      `#if defined( USE_COLOR ) && defined( USE_INSTANCING_COLOR )
-  vColor = vec4( mix( color.rgb, instanceColor.rgb, step( 2.97, color.r + color.g + color.b ) ), 1.0 );
-#else
-  #include <color_vertex>
-#endif`,
-    );
-  };
-  return m;
 }
 
 /**
@@ -61,7 +42,7 @@ export class KitTownView {
     this.sectorsX = Math.ceil(grid.cols / S);
     this.sectorsZ = Math.ceil(grid.rows / S);
     const sectors = this.sectorsX * this.sectorsZ;
-    const material = kitMaterial();
+    const material = paletteMaterial();
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const p = new THREE.Vector3();

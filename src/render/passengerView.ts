@@ -1,14 +1,17 @@
 import * as THREE from 'three';
+import { heroArt, type CharacterLookData, type HeroPiece } from '../config/heroArt';
 import { palette } from '../config/render';
 import type { RidesTuning } from '../config/rides';
 import type { RideViewTuning } from '../config/ui';
 import { lerp } from '../core/math';
 import type { RideSystem } from '../game/rides';
+import { CharacterRig, newLook, setLook, type CharacterLook } from './characterRig';
 
 /**
- * Placeholder passengers (R2 search, DESIGN §4): capsule + head + a waving arm, a "TAXI!" hail bubble
- * that always faces the camera, a blob shadow, and a ground ring showing the pickup radius.
- * Every part is one InstancedMesh over the passenger pool: ~6 draw calls for all passengers.
+ * Passengers (R2 search, DESIGN §4): a figure with a waving arm, a "TAXI!" hail bubble that always faces the
+ * camera, a blob shadow, and a ground ring showing the pickup radius. The figure is the Blender character
+ * (phase 9, B2: `useModel`, a look per passenger type, walking legs) or, if hero.glb fails, the capsule
+ * placeholder. Every part is one InstancedMesh over the passenger pool: ~8 draw calls for all passengers.
  */
 export class PassengerView {
   readonly root = new THREE.Group();
@@ -41,6 +44,9 @@ export class PassengerView {
   private readonly kindOutfit = new Map(Object.entries(palette.passengerKinds).map(([k, c]) => [k, new THREE.Color(c)]));
   /** Instances: one figure per passenger slot, then one per slot for a carpool friend standing beside them. */
   private readonly slots: number;
+  private rig: CharacterRig | null = null;
+  private readonly look: CharacterLook = newLook();
+  private readonly crowdLook: { shirt: number; trousers: number; hair: number; acc?: 'beanie' | undefined; accTint: number } = { shirt: 0, trousers: 0, hair: 0, accTint: 0 };
 
   constructor(
     poolSize: number,
@@ -93,6 +99,18 @@ export class PassengerView {
     }
   }
 
+  /** Swaps the capsules for the Blender character (hero.glb). False keeps the placeholder. */
+  useModel(pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): boolean {
+    const rig = CharacterRig.create(pieces, this.n);
+    if (!rig) return false;
+    this.rig = rig;
+    for (const m of [this.body, this.head, this.arm, this.hat]) {
+      m.visible = false;
+    }
+    this.root.add(rig.root);
+    return true;
+  }
+
   /**
    * @param camQuat the camera's orientation, for billboarding the hail bubbles
    * @param viewWidth visible world width, m (keeps the bubble a constant size on screen)
@@ -121,11 +139,13 @@ export class PassengerView {
       const bob = p.walking ? Math.abs(Math.sin(phase * 11)) * 0.1 : hailing ? Math.abs(Math.sin(phase * 4)) * 0.05 : 0;
 
       const raise = hailing && showHail ? Math.PI * 0.85 + Math.sin(phase * 9) * 0.35 : 0.15;
-      this.figure(i, p.kind, p.look, x, bob, z, p.yaw, s, raise);
+      // Stride in step with the bob (one bob per step).
+      const stride = p.walking ? Math.sin(phase * 11) : 0;
+      this.figure(i, p.kind, p.look, x, bob, z, p.yaw, s, raise, stride);
       if (p.group > 1 && (hailing || p.state === 'boarding')) {
         // The carpool friend stands beside them along the kerb, waving out of step.
         const side = 0.95;
-        this.figure(i + this.slots, p.kind, (p.look + 0.5) % 1, x + Math.cos(p.yaw) * side, bob, z - Math.sin(p.yaw) * side, p.yaw, s, hailing && showHail ? Math.PI * 0.85 + Math.sin(phase * 9 + 1.5) * 0.35 : 0.15);
+        this.figure(i + this.slots, p.kind, (p.look + 0.5) % 1, x + Math.cos(p.yaw) * side, bob, z - Math.sin(p.yaw) * side, p.yaw, s, hailing && showHail ? Math.PI * 0.85 + Math.sin(phase * 9 + 1.5) * 0.35 : 0.15, -stride);
       }
 
       if (hailing && showHail) {
@@ -151,8 +171,19 @@ export class PassengerView {
     this.flush();
   }
 
-  /** One figure: body, head, arm (raised by `raise`), shadow and the VIP hat. */
-  private figure(i: number, kind: string, look: number, x: number, y: number, z: number, yaw: number, s: number, raise: number): void {
+  /** One figure: body, head, arm (raised by `raise`), shadow and the VIP hat (or the rig's look). */
+  private figure(i: number, kind: string, look: number, x: number, y: number, z: number, yaw: number, s: number, raise: number, stride: number): void {
+    if (this.rig) {
+      this.pos.set(x, y, z);
+      this.q.setFromAxisAngle(this.up, yaw);
+      this.scl.setScalar(s);
+      this.world.compose(this.pos, this.q, this.scl);
+      this.rig.pose(i, this.world, setLook(this.look, this.lookData(kind, look)), stride, raise);
+      this.pos.set(x, 0, z);
+      this.q.identity();
+      this.shadow.setMatrixAt(i, this.m.compose(this.pos, this.q, this.scl));
+      return;
+    }
     const outfit = this.kindOutfit.get(kind) ?? this.outfit[Math.floor(look * this.outfit.length) % this.outfit.length] ?? this.ringIdle;
     this.body.setColorAt(i, outfit);
     this.arm.setColorAt(i, outfit);
@@ -175,7 +206,24 @@ export class PassengerView {
     this.shadow.setMatrixAt(i, this.m.compose(this.pos, this.q, this.scl));
   }
 
+  /** A named passenger's look, or a regular's swap picked by `look` (heroArt.crowd). */
+  private lookData(kind: string, look: number): CharacterLookData {
+    const named = (heroArt.looks as Record<string, CharacterLookData>)[kind];
+    if (named) return named;
+    const c = heroArt.crowd;
+    const pick = <T>(list: readonly T[], k: number, fallback: T): T => list[Math.floor(look * k) % list.length] ?? fallback;
+    const d = this.crowdLook;
+    d.shirt = pick(palette.passengers, palette.passengers.length, 0xffffff);
+    d.trousers = pick(c.trousers, 37, 0x5a5a68);
+    d.hair = pick(c.hair, 91, 0x6b4a3a);
+    const beanie = kind === 'friends' || Math.floor(look * 53) % c.beanieEvery === 0;
+    d.acc = beanie ? 'beanie' : undefined;
+    d.accTint = pick(c.beanie, 13, 0xffd166);
+    return d;
+  }
+
   private hide(i: number): void {
+    this.rig?.hide(i);
     this.hat.setMatrixAt(i, this.zero);
     this.body.setMatrixAt(i, this.zero);
     this.head.setMatrixAt(i, this.zero);
@@ -186,6 +234,7 @@ export class PassengerView {
   }
 
   private flush(): void {
+    this.rig?.flush();
     for (const mesh of this.meshes) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;

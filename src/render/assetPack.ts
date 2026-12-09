@@ -33,11 +33,3 @@ export async function loadPieces<T extends string>(
   }
   return out;
 }
-
-let palette: THREE.MeshLambertMaterial | null = null;
-
-/** The shared `Palette` material of the hero assets (vertex colours, ART.md): one program for all of them. */
-export function heroMaterial(): THREE.MeshLambertMaterial {
-  palette ??= new THREE.MeshLambertMaterial({ vertexColors: true });
-  return palette;
-}

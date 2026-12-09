@@ -259,7 +259,86 @@ def build_garage():
     return [body, door_ob]
 
 
-GROUPS = [build_garage]
+# --------------------------------------------------------------------------------------------------------------
+# B2 Characters: one chunky rig shared by the driver, every passenger and the scarf owner. Separate nodes so the
+# game animates them (walk swing, wave, hop-in): torso, head, one arm (used twice, pivot at the shoulder), one leg
+# (used twice, pivot at the hip), and accessories that ride on the torso. Pure white (KEY) is the tint key: the
+# game colours it per instance (shirt on the torso and sleeves, hair on the head, trousers on the legs, beanie),
+# so variants are palette swaps plus an accessory, all instanced. Pivots: heroArt.ts `character`.
+# --------------------------------------------------------------------------------------------------------------
+CHAR = {"hipX": 0.15, "hipZ": 0.5, "shoulderX": 0.4, "shoulderZ": 1.08, "neckZ": 1.14}
+
+
+def build_characters():
+    K = KEY
+    out = []
+    # Torso: a rounded shirt block, a dark belt, a skin neck. The waist overlaps the legs' tops.
+    t = [box((0.66, 0.42, 0.66), (0, 0, 0.46), K, 0.14),
+         box((0.68, 0.44, 0.09), (0, 0, 0.46), "trim", 0.04),
+         cyl(0.12, 0.1, (0, 0, 1.1), "skin", segs=8)]
+    out.append(node("Char_Torso", t))
+    # Head: big and square (toy proportions, reads from the 55 degree camera), hair cap and back in KEY.
+    nz = CHAR["neckZ"]
+    h = [box((0.58, 0.52, 0.54), (0, 0, nz + 0.04), "skin", 0.15),
+         box((0.62, 0.56, 0.18), (0, 0.02, nz + 0.46), K, 0.08),
+         box((0.62, 0.22, 0.36), (0, 0.18, nz + 0.16), K, 0.08),
+         box((0.08, 0.04, 0.11), (-0.13, -0.26, nz + 0.3), "dark", 0.0),
+         box((0.08, 0.04, 0.11), (0.13, -0.26, nz + 0.3), "dark", 0.0),
+         box((0.1, 0.03, 0.05), (-0.2, -0.26, nz + 0.17), "#F2A0A0", 0.0),
+         box((0.1, 0.03, 0.05), (0.2, -0.26, nz + 0.17), "#F2A0A0", 0.0),
+         box((0.08, 0.08, 0.1), (0, -0.28, nz + 0.2), "#E8B898", 0.02)]
+    out.append(node("Char_Head", h))
+    # Arm (right side, pivot at the shoulder): sleeve in KEY, a skin hand.
+    sx, sz = CHAR["shoulderX"], CHAR["shoulderZ"]
+    a = [box((0.2, 0.22, 0.46), (sx, 0, sz - 0.42), K, 0.07),
+         ball(0.11, (sx, 0, sz - 0.5), "skin", rings=4, segs=6)]
+    out.append(node("Char_Arm", a))
+    # Leg (right side, pivot at the hip): trousers in KEY, a dark shoe poking forward.
+    hx_, hz = CHAR["hipX"], CHAR["hipZ"]
+    l = [box((0.24, 0.26, hz - 0.06), (hx_, 0, 0.08), K, 0.06),
+         box((0.26, 0.36, 0.12), (hx_, -0.05, 0), "dark", 0.04)]
+    out.append(node("Char_Leg", l))
+
+    # Accessories (on the torso's frame; the head doesn't turn on its own).
+    top = nz + 0.55
+    out.append(node("Acc_TopHat", [cyl(0.38, 0.05, (0, 0, top), "dark", segs=12),
+                                   cyl(0.25, 0.42, (0, 0, top + 0.04), "dark", segs=10),
+                                   cyl(0.26, 0.08, (0, 0, top + 0.08), "red", segs=10)]))
+    # Driver's cab cap: yellow crown, dark visor, a checker band (black / cream).
+    cap = [box((0.64, 0.58, 0.17), (0, 0.01, top - 0.04), "#FFC83A", 0.07),
+           box((0.5, 0.28, 0.05), (0, -0.38, top - 0.03), "trim", 0.02)]
+    for i in range(6):
+        cap.append(box((0.1, 0.02, 0.07), (-0.25 + i * 0.1, -0.29, top + 0.01), "dark" if i % 2 else "cream", 0.0))
+    out.append(node("Acc_Cap", cap))
+    # Grandma: a grey bun and round glasses.
+    out.append(node("Acc_Bun", [ball(0.17, (0, 0.12, top + 0.1), "#D9D6CF", rings=4, segs=8),
+                                box((0.16, 0.03, 0.14), (-0.13, -0.28, nz + 0.3), "#C9A227", 0.03),
+                                box((0.16, 0.03, 0.14), (0.13, -0.28, nz + 0.3), "#C9A227", 0.03),
+                                box((0.1, 0.03, 0.03), (0, -0.28, nz + 0.32), "#C9A227", 0.0),
+                                box((0.5, 0.06, 0.24), (0, -0.2, 0.86), "#F7E7C6", 0.05)]))  # shawl
+    # Groom: white shirt front, black bow tie, a red buttonhole flower.
+    out.append(node("Acc_Bowtie", [box((0.22, 0.04, 0.42), (0, -0.21, 0.66), "cream", 0.03),
+                                   box((0.12, 0.05, 0.1), (-0.07, -0.24, 1.0), "dark", 0.02),
+                                   box((0.12, 0.05, 0.1), (0.07, -0.24, 1.0), "dark", 0.02),
+                                   ball(0.06, (0.2, -0.23, 0.95), "red", rings=3, segs=6)]))
+    # Thrill seeker: dark shades and a hair quiff (KEY: takes the hair colour).
+    out.append(node("Acc_Shades", [box((0.5, 0.05, 0.12), (0, -0.28, nz + 0.27), "dark", 0.03),
+                                   box((0.3, 0.3, 0.16), (0, -0.1, top + 0.02), K, 0.08)]))
+    # Photographer: a camera on a strap across the chest.
+    out.append(node("Acc_Camera", [box((0.32, 0.16, 0.2), (0, -0.27, 0.72), "dark", 0.04),
+                                   cyl(0.07, 0.08, (0.04, -0.38, 0.82), "glass", segs=8, axis="Y"),
+                                   box((0.08, 0.05, 0.06), (-0.09, -0.27, 0.92), "red", 0.0),
+                                   box((0.06, 0.44, 0.06), (0.3, 0, 0.98), "trim", 0.0, rot=(0, 0, 0))]))
+    # Friends / regulars: a beanie (KEY: its own colour) with a pompom.
+    out.append(node("Acc_Beanie", [box((0.64, 0.58, 0.22), (0, 0.01, top - 0.08), K, 0.1),
+                                   ball(0.09, (0, 0.01, top + 0.16), "cream", rings=3, segs=6)]))
+    # Scarf owner: the returned scarf, wrapped twice with a hanging end.
+    out.append(node("Acc_Scarf", [box((0.56, 0.5, 0.14), (0, 0, 1.0), "#E8483B", 0.06),
+                                  box((0.14, 0.06, 0.34), (0.14, -0.26, 0.7), "#E8483B", 0.03)]))
+    return out
+
+
+GROUPS = [build_garage, build_characters]
 
 
 def run():

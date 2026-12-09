@@ -4,7 +4,7 @@ import { palette } from '../config/render';
 import { TOWN_LOOK } from '../config/town';
 import type { GarageSignTuning } from '../config/ui';
 import type { TownGrid } from '../world/townGrid';
-import { heroMaterial } from './assetPack';
+import { paletteMaterial } from './paletteMaterial';
 import { signTexture } from './signTexture';
 
 const padVertex = /* glsl */ `
@@ -138,7 +138,7 @@ export class GarageView {
     const door = pieces.get('Garage_Door');
     if (!body || !door) return false;
     const y = TOWN_LOOK.curbHeight;
-    const mat = heroMaterial();
+    const mat = paletteMaterial();
     const b = new THREE.Mesh(body, mat);
     b.position.set(this.garageX, y, this.garageZ);
     // The door rolls about the top of the bay: geometry hangs below its origin.

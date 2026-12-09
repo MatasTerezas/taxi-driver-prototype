@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { heroArt, type HeroPiece } from '../config/heroArt';
 import { gateTuning, introCoinTuning } from '../config/objectives';
 import { palette } from '../config/render';
 import type { objectiveViewTuning } from '../config/ui';
 import type { ObjectiveRunner } from '../game/objectives';
+import { CharacterRig, newLook, setLook } from './characterRig';
 
 /**
  * World markers for the objectives (R4, DESIGN §8–9): the intro coin trail, the O2 scarf owner and the
@@ -16,6 +18,11 @@ export class ObjectiveView {
   private readonly ownerArm: THREE.Mesh;
   private readonly ownerBeacon: THREE.Mesh;
   private readonly ownerScarf: THREE.Mesh;
+  /** The capsule owner; swapped for the Blender character (phase 9, B2) when hero.glb loads. */
+  private readonly ownerPlaceholder = new THREE.Group();
+  private ownerRig: CharacterRig | null = null;
+  private readonly ownerLook = setLook(newLook(), heroArt.looks.owner);
+  private readonly ownerWorld = new THREE.Matrix4();
   private readonly gate = new THREE.Group();
   private readonly gateBarMat: THREE.MeshLambertMaterial;
   private readonly coinRadius: number;
@@ -56,7 +63,8 @@ export class ObjectiveView {
     // A bobbing diamond over her head: easy to spot among the park trees.
     this.ownerBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), new THREE.MeshBasicMaterial({ color: palette.scarf }));
     this.ownerBeacon.position.y = 2.4;
-    this.owner.add(this.ownerBody, head, scarf, this.ownerArm, this.ownerBeacon);
+    this.ownerPlaceholder.add(this.ownerBody, head, scarf, this.ownerArm);
+    this.owner.add(this.ownerPlaceholder, this.ownerBeacon);
     this.owner.visible = false;
 
     // Test-drive gate: two posts and a striped bar across the road.
@@ -79,6 +87,16 @@ export class ObjectiveView {
     this.gate.visible = false;
 
     this.root.add(this.coins, this.owner, this.gate);
+  }
+
+  /** The O2 scarf owner as the Blender character (wears the scarf once it's back). False keeps the capsule. */
+  useModel(pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): boolean {
+    const rig = CharacterRig.create(pieces, 1);
+    if (!rig) return false;
+    this.ownerRig = rig;
+    this.owner.remove(this.ownerPlaceholder);
+    this.owner.add(rig.root);
+    return true;
   }
 
   /** The trap flashes green after a good pass. */
@@ -113,8 +131,16 @@ export class ObjectiveView {
       this.owner.position.set(o.prevX + (o.x - o.prevX) * alpha, 0, o.prevZ + (o.z - o.prevZ) * alpha);
       this.owner.rotation.y = o.yaw;
       const wave = o.happy ? 1.6 : 0.9;
-      this.ownerArm.rotation.z = 2.4 + Math.sin(this.time * 8) * 0.45 * wave;
-      this.ownerBody.position.y = 0.65 + (o.walking ? Math.abs(Math.sin(this.time * 10)) * 0.06 : 0);
+      const raise = 2.4 + Math.sin(this.time * 8) * 0.45 * wave;
+      const bob = o.walking ? Math.abs(Math.sin(this.time * 10)) * 0.06 : 0;
+      this.ownerArm.rotation.z = raise;
+      this.ownerBody.position.y = 0.65 + bob;
+      if (this.ownerRig) {
+        this.ownerLook.acc = o.happy ? 'scarf' : null;
+        this.ownerWorld.makeTranslation(0, bob, 0);
+        this.ownerRig.pose(0, this.ownerWorld, this.ownerLook, o.walking ? Math.sin(this.time * 10) : 0, raise);
+        this.ownerRig.flush();
+      }
       this.ownerBeacon.visible = !o.happy;
       this.ownerBeacon.position.y = 2.4 + Math.sin(this.time * 3) * 0.15;
       this.ownerBeacon.rotation.y = this.time * 2;

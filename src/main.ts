@@ -124,7 +124,13 @@ const townReady = new Promise<void>((resolve) => {
       console.warn('[hero] assets unavailable, keeping the placeholders:', err);
       return new Map<HeroPiece, THREE.BufferGeometry>();
     });
-  const useHero = (pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): boolean => garageView.useModel(pieces);
+  // Characters swap in wherever the town comes from; the garage tells the town whether to skip its block.
+  const useHero = (pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): boolean => {
+    walkerView.useModel(pieces);
+    passengerView.useModel(pieces);
+    objectiveView.useModel(pieces);
+    return garageView.useModel(pieces);
+  };
   const useGreybox = (why: unknown, pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry> = new Map()): void => {
     if (settled) return;
     settled = true;
