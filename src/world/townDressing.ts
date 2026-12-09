@@ -86,7 +86,7 @@ function jitterGreen(hex: number, h: number): number {
  * touched: it stays on the grid. Decorations go only on tiles the cab can't drive on (building sidewalks,
  * park, edge trees), so it never drives through a prop.
  */
-export function dressTown(grid: TownGrid): Placement[] {
+export function dressTown(grid: TownGrid, reserved: ReadonlySet<number> = new Set()): Placement[] {
   const out: Placement[] = [];
   const A = townArt;
   const ts = grid.tileSize;
@@ -109,6 +109,8 @@ export function dressTown(grid: TownGrid): Placement[] {
 
   for (let row = 0; row < grid.rows; row++) {
     for (let col = 0; col < grid.cols; col++) {
+      // A hero landmark stands here (phase 9: the park fountain): no kit dressing.
+      if (reserved.has(row * grid.cols + col)) continue;
       const kind = grid.rule(col, row)?.kind;
       const cx = grid.centerX(col);
       const cz = grid.centerZ(row);

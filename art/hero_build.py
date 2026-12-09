@@ -338,7 +338,174 @@ def build_characters():
     return out
 
 
-GROUPS = [build_garage, build_characters]
+# --------------------------------------------------------------------------------------------------------------
+# B3 Landmarks. Storefront: a striped awning (KEY stripes: the game tints them per shop) hung on a facade; the
+# errand props stand on the sidewalk beside the stop (<= 300 tris, ~2 m tall so they read from the camera).
+# Static landmarks: bakery bread sign, park fountain and bench, harbour pier, boat, crates, lamp, bollard.
+# Origins at the base centre; front (-Y) faces the road / the water (game +z before the game turns them).
+# --------------------------------------------------------------------------------------------------------------
+def post(h, color="trim", r=0.06):
+    return cyl(r, h, (0, 0, 0), color, segs=6)
+
+
+def on_post(parts, h=1.1, color="trim"):
+    """A prop on a short post with a round foot, so it reads as a sign, not litter."""
+    return [cyl(0.32, 0.08, (0, 0, 0), "trimMid", segs=10), post(h, color)] + parts
+
+
+def build_landmarks():
+    out = []
+    # Awning: 3.2 m wide, projecting 1.2 m from the wall at 2.5-2.9 m, scalloped front, a cream sign board above.
+    aw = []
+    n = 8
+    w = 3.2
+    for i in range(n):
+        x = -w / 2 + w / n * (i + 0.5)
+        col = KEY if i % 2 == 0 else "cream"
+        aw.append(box((w / n, 1.25, 0.08), (x, -0.62, 2.62), col, 0.0, rot=(-0.32, 0, 0)))
+        aw.append(box((w / n, 0.06, 0.26), (x, -1.22, 2.18), col, 0.0))
+    aw.append(box((w + 0.1, 0.12, 0.1), (0, -0.02, 2.92), "trim", 0.03))
+    aw.append(box((2.4, 0.14, 0.62), (0, -0.04, 3.05), "cream", 0.06))
+    aw.append(box((2.5, 0.1, 0.72), (0, 0.02, 3.0), "trim", 0.04))
+    out.append(node("Shop_Awning", aw))
+
+    gold, blue = "#F2C94C", "#4AA3DF"
+    # Jeweller: a giant gold ring with a blue gem.
+    ring = []
+    for k in range(10):
+        a = k / 10 * math.tau
+        ring.append(box((0.22, 0.16, 0.28), (math.cos(a) * 0.42, 0, 1.75 + math.sin(a) * 0.42 - 0.14), gold, 0.0, rot=(0, -a, 0)))
+    ring.append(cone(0.2, 0.0, 0.24, (0, 0, 2.2), blue, segs=6))
+    ring.append(cone(0.2, 0.12, 0.1, (0, 0, 2.12), blue, segs=6))
+    out.append(node("Prop_Ring", on_post(ring, 1.3)))
+    # Florist: a bucket stand with three bunches.
+    fl = [box((1.1, 0.5, 0.5), (0, 0, 0), "wood", 0.05)]
+    for i, (x, c) in enumerate([(-0.32, "red"), (0.0, "#FFD166"), (0.32, "#E86A92")]):
+        fl.append(cyl(0.16, 0.34, (x, 0, 0.5), "#4AA3DF", segs=8))
+        fl.append(cyl(0.03, 0.4, (x, 0, 0.8), "#3FB59A", segs=4))
+        fl.append(ball(0.2, (x, 0, 1.3), c, rings=3, segs=6))
+        fl.append(ball(0.14, (x + 0.12, -0.08, 1.18), c, rings=3, segs=6))
+    out.append(node("Prop_Flowers", fl))
+    # Gift shop: three stacked boxes with ribbons.
+    gf = []
+    for (sz, z, c, rz) in [(0.8, 0, "#E86A92", 0.0), (0.62, 0.8, "#4AA3DF", 0.4), (0.46, 1.42, "#FFD166", -0.3)]:
+        gf.append(box((sz, sz, sz * (1 if z == 0 else 0.78)), (0, 0, z), c, 0.04, rot=(0, 0, rz)))
+        h = sz * (1 if z == 0 else 0.78)
+        gf.append(box((sz + 0.02, 0.1, h + 0.02), (0, 0, z - 0.01), "cream", 0.0, rot=(0, 0, rz)))
+        gf.append(box((0.1, sz + 0.02, h + 0.02), (0, 0, z - 0.01), "cream", 0.0, rot=(0, 0, rz)))
+    gf.append(ball(0.12, (-0.08, 0, 1.82), "cream", rings=3, segs=6))
+    gf.append(ball(0.12, (0.08, 0, 1.82), "cream", rings=3, segs=6))
+    out.append(node("Prop_Gift", gf))
+    # Balloons: a bunch of five on strings, tied to a weight.
+    bl = [box((0.3, 0.3, 0.2), (0, 0, 0), "trim", 0.04)]
+    for (x, y, z, c) in [(0, 0, 2.3, "red"), (-0.36, 0.1, 2.05, "#4AA3DF"), (0.36, -0.05, 2.1, "#FFD166"), (-0.15, -0.2, 2.6, "#E86A92"), (0.2, 0.15, 2.65, "#3FB59A")]:
+        bl.append(ball(0.28, (x, y, z), c, rings=4, segs=8, scale=(1, 1, 1.2)))
+        bl.append(box((0.02, 0.02, z - 0.45), (x * 0.5, y * 0.5, 0.2), "cream", 0.0))
+    out.append(node("Prop_Balloons", bl))
+    # Photo spot: a big camera on a tripod.
+    cm = [box((0.06, 0.06, 1.35), (x, y, 0), "trim", 0.0, rot=(rx, ry, 0)) for (x, y, rx, ry) in
+          [(0.25, 0.15, 0.2, 0.3), (-0.25, 0.15, 0.2, -0.3), (0, -0.3, -0.3, 0)]]
+    cm += [box((0.9, 0.5, 0.6), (0, 0, 1.25), "dark", 0.08),
+           cyl(0.24, 0.3, (0, -0.35, 1.55), "trimMid", segs=10, axis="Y"),
+           cyl(0.16, 0.32, (0, -0.37, 1.55), blue, segs=10, axis="Y"),
+           box((0.26, 0.2, 0.14), (-0.22, 0, 1.85), "dark", 0.03),
+           box((0.14, 0.1, 0.08), (0.28, -0.2, 1.85), "red", 0.02)]
+    out.append(node("Prop_Camera", cm))
+    # Skate shop: a mini quarter pipe with a board on its lip.
+    sk = [prism_x(1.3, [(0.5, 0.0), (-0.5, 0.0), (0.5, 0.9)], (0, 0, 0), "#4AA3DF"),
+          box((1.34, 0.12, 0.1), (0, 0.5, 0.9), "trim", 0.02),
+          box((0.24, 0.9, 0.06), (0, -0.05, 0.52), "#FF5FA2", 0.03, rot=(0.73, 0, 0))]
+    for y in (-0.3, 0.25):
+        for x in (-0.08, 0.08):
+            sk.append(cyl(0.05, 0.04, (x, y * 0.9 - 0.05, 0.52 + y * 0.8 - 0.04), "cream", segs=6, axis="X"))
+    out.append(node("Prop_Skate", sk))
+    # Ice cream: a giant cone sign (two scoops, a cherry).
+    ic = [cone(0.08, 0.34, 1.0, (0, 0, 0.9), "#E0A96D", segs=8),
+          ball(0.36, (0, 0, 2.05), "#FFD6E5", rings=4, segs=8),
+          ball(0.3, (0, 0, 2.45), "#F7E7C6", rings=4, segs=8),
+          ball(0.08, (0.05, 0, 2.78), "red", rings=3, segs=6)]
+    out.append(node("Prop_IceCream", on_post(ic, 0.9)))
+    # Lookout: a coin telescope on a post.
+    ts_ = [cyl(0.12, 1.1, (0, 0, 0), "trimMid", segs=8),
+           box((0.3, 0.3, 0.22), (0, 0, 1.1), "trim", 0.04),
+           cyl(0.14, 0.9, (0, -0.05, 1.42), "#4AA3DF", segs=8, axis="Y", rot=(0.25, 0, 0)),
+           cyl(0.19, 0.12, (0, -0.48, 1.53), "trimMid", segs=8, axis="Y", rot=(0.25, 0, 0)),
+           cyl(0.32, 0.06, (0, 0, 0), "trimMid", segs=10)]
+    out.append(node("Prop_Telescope", ts_))
+    # Candles: a big birthday candle on a cake.
+    cd = [cyl(0.55, 0.45, (0, 0, 0), "#FFD6E5", segs=12),
+          cyl(0.57, 0.1, (0, 0, 0.42), "#E8577E", segs=12),
+          cyl(0.14, 1.1, (0, 0, 0.5), "#4AA3DF", segs=8),
+          cone(0.12, 0.0, 0.32, (0, 0, 1.62), "#FFB347", segs=6),
+          cone(0.06, 0.0, 0.18, (0, 0, 1.64), "#FFE066", segs=6)]
+    out.append(node("Prop_Candle", cd))
+    # Pizza: a big slice sign (crust, cheese, pepperoni) on a post.
+    pz = []
+    sl = bmesh.new()
+    vs = [sl.verts.new(v) for v in [(-0.55, 0, 2.2), (0.55, 0, 2.2), (0, 0, 1.15), (-0.55, 0.12, 2.2), (0.55, 0.12, 2.2), (0, 0.12, 1.15)]]
+    sl.faces.new((vs[0], vs[2], vs[1]))
+    sl.faces.new((vs[3], vs[4], vs[5]))
+    for i in range(3):
+        j = (i + 1) % 3
+        sl.faces.new((vs[i], vs[j], vs[3 + j], vs[3 + i]))
+    bmesh.ops.recalc_face_normals(sl, faces=sl.faces)
+    pz.append(_finish(sl, "#FFD166"))
+    pz.append(box((1.2, 0.2, 0.18), (0, 0.06, 2.16), "#E0A96D", 0.06))
+    for (x, z) in [(-0.2, 1.95), (0.18, 1.9), (0.0, 1.55)]:
+        pz.append(cyl(0.09, 0.04, (x, -0.02, z), "red", segs=8, axis="Y"))
+    out.append(node("Prop_Pizza", on_post(pz, 1.2)))
+    # Bakery: a giant loaf sign on a post.
+    br = [ball(0.5, (0, 0, 1.75), "#E0A96D", rings=4, segs=8, scale=(1.3, 0.7, 0.6))]
+    for x in (-0.3, 0.0, 0.3):
+        br.append(box((0.08, 0.5, 0.06), (x, -0.02, 2.02), "#F7E7C6", 0.0, rot=(0, 0.5, 0)))
+    out.append(node("Prop_Bread", on_post(br, 1.4)))
+
+    # Park: a two-tier fountain and a bench.
+    fo = [cyl(1.6, 0.45, (0, 0, 0), "concrete", segs=12, bevel=0.06),
+          cyl(1.4, 0.06, (0, 0, 0.36), "water", segs=12),
+          cyl(0.22, 1.1, (0, 0, 0.4), "concrete", segs=8),
+          cyl(0.7, 0.16, (0, 0, 1.2), "concrete", segs=10, bevel=0.04),
+          cyl(0.58, 0.05, (0, 0, 1.33), "water", segs=10),
+          cone(0.16, 0.04, 0.5, (0, 0, 1.36), "water", segs=6)]
+    out.append(node("Park_Fountain", fo))
+    be = [box((1.6, 0.5, 0.1), (0, 0, 0.42), "wood", 0.03), box((1.6, 0.1, 0.45), (0, 0.24, 0.55), "wood", 0.03)]
+    for x in (-0.65, 0.65):
+        be.append(box((0.1, 0.5, 0.42), (x, 0, 0), "trim", 0.02))
+    out.append(node("Park_Bench", be))
+
+    # Harbour: a pier (extends to -Y, into the water), a moored boat, crates, a lamp, a bollard.
+    L = 9.0
+    pi = [box((3.0, L, 0.18), (0, -L / 2, 0.22), "wood", 0.03)]
+    for k in range(1, 9):
+        pi.append(box((3.02, 0.05, 0.02), (0, -k * L / 9, 0.4), "woodDark", 0.0))
+    for y in (-1.5, -L / 2, -L + 0.3):
+        for x in (-1.4, 1.4):
+            pi.append(cyl(0.14, 1.4, (x, y, -1.0), "woodDark", segs=6))
+    pi.append(box((0.1, L, 0.5), (1.45, -L / 2, 0.4), "rope", 0.0))
+    out.append(node("Harbour_Pier", pi))
+    bo = [box((2.0, 5.0, 0.9), (0, 0, -0.3), KEY, 0.25),
+          box((2.1, 5.1, 0.14), (0, 0, 0.55), "cream", 0.05),
+          box((1.8, 4.7, 0.05), (0, 0, 0.5), "wood", 0.0),
+          box((1.3, 1.4, 1.0), (0, 0.6, 0.55), "cream", 0.1),
+          box((1.4, 1.5, 0.12), (0, 0.6, 1.55), "red", 0.04),
+          box((1.32, 0.05, 0.4), (0, -0.11, 1.0), "glass", 0.0),
+          cyl(0.05, 1.6, (0, -1.6, 0.55), "trim", segs=6),
+          box((0.04, 0.8, 0.5), (0, -1.6, 1.4), "#FFD166", 0.0)]  # pennant
+    out.append(node("Harbour_Boat", bo))
+    cr = [box((0.8, 0.8, 0.7), (0, 0, 0), "wood", 0.04), box((0.8, 0.8, 0.7), (0.85, 0.1, 0), "#B88A6E", 0.04, rot=(0, 0, 0.2)),
+          box((0.7, 0.7, 0.6), (0.4, 0.05, 0.7), "woodDark", 0.04, rot=(0, 0, -0.15)),
+          cyl(0.32, 0.8, (-0.8, 0.2, 0), "#4AA3DF", segs=8), cyl(0.34, 0.06, (-0.8, 0.2, 0.25), "trim", segs=8)]
+    out.append(node("Harbour_Crates", cr))
+    lp = [cyl(0.2, 0.25, (0, 0, 0), "trim", segs=8), cyl(0.07, 3.4, (0, 0, 0.2), "trim", segs=6),
+          box((0.34, 0.34, 0.44), (0, 0, 3.55), "#FFE9A8", 0.05), box((0.5, 0.5, 0.1), (0, 0, 4.0), "trim", 0.04),
+          box((0.4, 0.4, 0.06), (0, 0, 3.52), "trim", 0.02)]
+    out.append(node("Harbour_Lamp", lp))
+    bd = [cyl(0.2, 0.5, (0, 0, 0), "trim", segs=8), cyl(0.27, 0.08, (0, 0, 0.5), "trim", segs=8)]
+    out.append(node("Harbour_Bollard", bd))
+    return out
+
+
+GROUPS = [build_garage, build_characters, build_landmarks]
 
 
 def run():

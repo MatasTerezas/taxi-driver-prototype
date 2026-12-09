@@ -1,3 +1,5 @@
+import type { ErrandId } from './objectives';
+
 /**
  * Hero assets (phase 9, DESIGN §13, docs/ART.md): the garage, characters, landmarks and traffic cars, modelled
  * in Blender by `art/hero_build.py` into one `public/assets/hero.glb`. Each view uses its pieces when they load
@@ -76,11 +78,79 @@ export const heroArt = {
     /** One regular in this many wears a beanie; carpool friends always do (they read as a pair). */
     beanieEvery: 3,
   },
+  /**
+   * B3 landmarks (`build_landmarks`). Errand stops are picked per ride from the kerb spots (DESIGN §9), so the
+   * stop dresses up when it becomes the next errand: a striped awning on the facade in the shop's colour and a
+   * big icon prop on the sidewalk beside the zone. Static landmarks (bakery, park, harbour) are merged into one
+   * draw call. Positions in tiles (col/row, fractions allowed) like PLACES; yaw turns the model's front (+z).
+   */
+  landmarks: {
+    awning: 'Shop_Awning',
+    errands: {
+      jeweller: { prop: 'Prop_Ring', tint: 0x4aa3df },
+      florist: { prop: 'Prop_Flowers', tint: 0x3fb59a },
+      giftShop: { prop: 'Prop_Gift', tint: 0xe86a92 },
+      balloons: { prop: 'Prop_Balloons', tint: 0xffd166 },
+      photoStop: { prop: 'Prop_Camera', tint: 0x9b6ad6 },
+      skateShop: { prop: 'Prop_Skate', tint: 0xff5fa2 },
+      iceCream: { prop: 'Prop_IceCream', tint: 0xf4a261 },
+      lookout: { prop: 'Prop_Telescope', tint: 0x4aa3df },
+      candles: { prop: 'Prop_Candle', tint: 0xe8577e },
+      pizza: { prop: 'Prop_Pizza', tint: 0xe0533d },
+    } as const satisfies Record<ErrandId, { prop: string; tint: number }>,
+    /** From the passenger spot (mid-sidewalk) back to the facade the awning hangs on, m. */
+    awningBack: 0.65,
+    /**
+     * The prop stands this far along the kerb from the spot, m: clear of the errand sign, which floats over the
+     * zone and hides the sidewalk right behind it from the camera (headless shots, phase 9).
+     */
+    propSide: 3.8,
+    propScale: 1.6,
+    /** Pop-in when a stop becomes the next errand, s. */
+    popTime: 0.35,
+    /** The intro drop-off (PLACES.introDest) is the bakery, for good. */
+    bakery: { col: 21, row: 9.4, tint: 0xf4a261, prop: 'Prop_Bread' },
+    /** Park features on the park's north-west tile (its kit dressing is skipped there). */
+    park: [
+      { piece: 'Park_Fountain', col: 2, row: 2, yaw: 0 },
+      { piece: 'Park_Bench', col: 2, row: 2.29, yaw: Math.PI },
+      { piece: 'Park_Bench', col: 2.29, row: 2, yaw: -Math.PI / 2 },
+      { piece: 'Park_Bench', col: 1.71, row: 2, yaw: Math.PI / 2 },
+    ],
+    /** Harbour (the water row south of the seafront road): piers with a boat and crates, lamps and bollards. */
+    harbour: {
+      piers: [6, 19],
+      /** Boat beside each pier: offset east of it and out into the water, m; hull tint. */
+      boatX: 3.3,
+      boatZ: 5,
+      /** Waterline: the hull's tinted sides show above the water box. */
+      boatY: 0.2,
+      boatTints: [0xe0533d, 0x4aa3df],
+      lamps: [3, 9.5, 13, 16, 22.5],
+      /** Along the quay: lamps and bollards stand this far from the road edge, m (quay 0.9 m deep). */
+      quayInset: 0.45,
+    },
+  },
 } as const;
 
 const C = heroArt.character;
+const LM = heroArt.landmarks;
 
 /** Every mesh name the game may look up in hero.glb. A missing one only drops that view to its placeholder. */
-export const HERO_PIECES = [...heroArt.garage.pieces, ...C.pieces, ...Object.values(C.accessories)] as const;
+export const HERO_PIECES = [
+  ...heroArt.garage.pieces,
+  ...C.pieces,
+  ...Object.values(C.accessories),
+  LM.awning,
+  ...Object.values(LM.errands).map((e) => e.prop),
+  LM.bakery.prop,
+  'Park_Fountain',
+  'Park_Bench',
+  'Harbour_Pier',
+  'Harbour_Boat',
+  'Harbour_Crates',
+  'Harbour_Lamp',
+  'Harbour_Bollard',
+] as const;
 
 export type HeroPiece = (typeof HERO_PIECES)[number];

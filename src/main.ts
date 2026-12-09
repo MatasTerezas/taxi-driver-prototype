@@ -26,6 +26,7 @@ import { CakeView } from './render/cakeView';
 import { CameraRig, type CameraTarget } from './render/cameraRig';
 import { CarView } from './render/carView';
 import { GarageView } from './render/garageView';
+import { LandmarkView } from './render/landmarkView';
 import { ObjectiveView } from './render/objectiveView';
 import { PassengerView } from './render/passengerView';
 import { RingView } from './render/ringView';
@@ -44,6 +45,7 @@ import { ObjectiveHud } from './ui/objectiveHud';
 import { RideHud } from './ui/rideHud';
 import { ShopPanel, type ShopItem } from './ui/shopPanel';
 import { TileCollisionWorld } from './world/collision';
+import { reservedTiles } from './world/landmarks';
 import { dressTown } from './world/townDressing';
 import { TownGrid } from './world/townGrid';
 
@@ -109,6 +111,7 @@ import('./render/cabModel')
 // mid-game (DESIGN §10). A missing hero piece only keeps that view's placeholder.
 const townRoot = new THREE.Group();
 let kitTown: KitTownView | null = null;
+let landmarkView: LandmarkView | null = null;
 const loadingBar = el('loading');
 const loadingFill = el('loading-fill');
 const townReady = new Promise<void>((resolve) => {
@@ -124,18 +127,21 @@ const townReady = new Promise<void>((resolve) => {
       console.warn('[hero] assets unavailable, keeping the placeholders:', err);
       return new Map<HeroPiece, THREE.BufferGeometry>();
     });
-  // Characters swap in wherever the town comes from; the garage tells the town whether to skip its block.
-  const useHero = (pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): boolean => {
+  // Characters and landmarks swap in wherever the town comes from; the garage tells the town whether to skip
+  // its block, the landmarks which kit dressing gives way (the park features).
+  const useHero = (pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): { garage: boolean; reserved: ReadonlySet<number> } => {
     walkerView.useModel(pieces);
     passengerView.useModel(pieces);
     objectiveView.useModel(pieces);
-    return garageView.useModel(pieces);
+    landmarkView = LandmarkView.create(grid, game.rides.spots, pieces);
+    if (landmarkView) townRoot.add(landmarkView.root);
+    return { garage: garageView.useModel(pieces), reserved: landmarkView ? reservedTiles(grid) : new Set() };
   };
   const useGreybox = (why: unknown, pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry> = new Map()): void => {
     if (settled) return;
     settled = true;
     console.warn('[town] kit unavailable, using the greybox town:', why);
-    townRoot.add(buildTownView(grid, false, useHero(pieces)));
+    townRoot.add(buildTownView(grid, false, useHero(pieces).garage));
     resolve();
   };
   const timer = setTimeout(() => useGreybox(`timeout after ${townArt.loadTimeoutSec} s`), townArt.loadTimeoutSec * 1000);
@@ -145,7 +151,8 @@ const townReady = new Promise<void>((resolve) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      kitTown = new KitTownView(grid, pieces, dressTown(grid), useHero(heroPieces));
+      const used = useHero(heroPieces);
+      kitTown = new KitTownView(grid, pieces, dressTown(grid, used.reserved), used.garage);
       townRoot.add(kitTown.root);
       resolve();
     },
@@ -448,6 +455,7 @@ const loop = new FixedLoop({
     passengerView.update(game.rides, alpha, frameDt, car.x, car.z, stage.camera.quaternion, rig.width);
     objectiveView.update(runner, alpha, frameDt);
     routeView.update(game.rides, runner.guide, runner.guideKind, cabX, cabZ, frameDt);
+    landmarkView?.update(game.rides.nextErrand, game.rides.nextErrandId, frameDt);
     if (paid > 0) {
       // Clamped into the frame so the reward is always seen, even if the camera is still catching up.
       const at = toScreen(re.payX, 1.5, re.payZ);
