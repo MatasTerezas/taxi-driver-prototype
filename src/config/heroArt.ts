@@ -131,6 +131,11 @@ export const heroArt = {
       quayInset: 0.45,
     },
   },
+  /**
+   * B4 traffic cars (`build_cars`): 1.9 m wide like the collision circle (config/traffic.ts radius 1.15), bodies
+   * in the tint key, so each car takes a pastel from palette.traffic and the yellow cab stays the hero.
+   */
+  cars: ['Car_Hatch', 'Car_Sedan', 'Car_Van'] as const,
 } as const;
 
 const C = heroArt.character;
@@ -151,6 +156,7 @@ export const HERO_PIECES = [
   'Harbour_Crates',
   'Harbour_Lamp',
   'Harbour_Bollard',
+  ...heroArt.cars,
 ] as const;
 
 export type HeroPiece = (typeof HERO_PIECES)[number];

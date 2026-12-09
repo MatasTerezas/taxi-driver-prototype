@@ -133,6 +133,7 @@ const townReady = new Promise<void>((resolve) => {
     walkerView.useModel(pieces);
     passengerView.useModel(pieces);
     objectiveView.useModel(pieces);
+    trafficView.useModel(pieces);
     landmarkView = LandmarkView.create(grid, game.rides.spots, pieces);
     if (landmarkView) townRoot.add(landmarkView.root);
     return { garage: garageView.useModel(pieces), reserved: landmarkView ? reservedTiles(grid) : new Set() };

@@ -505,7 +505,73 @@ def build_landmarks():
     return out
 
 
-GROUPS = [build_garage, build_characters, build_landmarks]
+# --------------------------------------------------------------------------------------------------------------
+# B4 Traffic cars: three shapes sized to the traffic collision (1.9 m wide, 3.6-4.3 m long; radius 1.15 in
+# config/traffic.ts), body in KEY (the game tints it pastel per car) so the yellow cab stays the hero. Same
+# chunky bevelled language as the cab, but no roof sign, no checker band, different silhouettes.
+# --------------------------------------------------------------------------------------------------------------
+def wheels(xs, ys, r=0.36, w=0.26):
+    out = []
+    for x in xs:
+        for y in ys:
+            out.append(cyl(r, w, (x, y, r), "tyre", segs=10, axis="X", bevel=0.04))
+            out.append(cyl(r * 0.5, w + 0.02, (x, y, r), "hub", segs=8, axis="X"))
+    return out
+
+
+def lights(y_front, y_back, z, half_w=0.62):
+    out = []
+    for s in (-1, 1):
+        out.append(box((0.32, 0.06, 0.16), (s * half_w, y_front - 0.02, z), "#FFF1B8", 0.03))
+        out.append(box((0.3, 0.06, 0.14), (s * half_w, y_back + 0.02, z), "red", 0.03))
+    return out
+
+
+def build_cars():
+    out = []
+    W = 1.9
+    # Hatchback: short and round, a big rear window, 3.6 m.
+    L = 3.6
+    h = [box((W, L, 0.62), (0, 0, 0.32), KEY, 0.22),
+         box((W - 0.2, 2.1, 0.5), (0, 0.25, 0.9), "glass", 0.18),
+         box((W - 0.3, 1.6, 0.14), (0, 0.4, 1.38), KEY, 0.07),
+         box((0.12, 2.0, 0.42), (-(W - 0.2) / 2 + 0.02, 0.25, 0.92), KEY, 0.0),
+         box((0.12, 2.0, 0.42), ((W - 0.2) / 2 - 0.02, 0.25, 0.92), KEY, 0.0),
+         box((W + 0.04, 0.2, 0.22), (0, -L / 2 + 0.06, 0.3), "trimMid", 0.06),
+         box((W + 0.04, 0.2, 0.22), (0, L / 2 - 0.06, 0.3), "trimMid", 0.06)]
+    h += wheels((-0.86, 0.86), (-1.1, 1.15)) + lights(-L / 2, L / 2, 0.72)
+    out.append(node("Car_Hatch", h))
+    # Sedan: long bonnet and boot, a low cabin in the middle, 4.1 m.
+    L = 4.1
+    se = [box((W, L, 0.55), (0, 0, 0.32), KEY, 0.2),
+          box((W - 0.24, 2.1, 0.46), (0, 0.15, 0.85), "glass", 0.18),
+          box((W - 0.34, 1.3, 0.14), (0, 0.2, 1.27), KEY, 0.07),
+          box((0.12, 1.9, 0.38), (-(W - 0.24) / 2 + 0.02, 0.15, 0.87), KEY, 0.0),
+          box((0.12, 1.9, 0.38), ((W - 0.24) / 2 - 0.02, 0.15, 0.87), KEY, 0.0),
+          box((W + 0.04, 0.2, 0.22), (0, -L / 2 + 0.06, 0.3), "trimMid", 0.06),
+          box((W + 0.04, 0.2, 0.22), (0, L / 2 - 0.06, 0.3), "trimMid", 0.06)]
+    se += wheels((-0.86, 0.86), (-1.3, 1.3)) + lights(-L / 2, L / 2, 0.68)
+    out.append(node("Car_Sedan", se))
+    # Van: a tall box with a short nose, side stripe, roof rack, 4.3 m.
+    L = 4.3
+    va = [box((W, L - 0.7, 1.6), (0, 0.35, 0.3), KEY, 0.2),
+          box((W, 0.9, 0.75), (0, -L / 2 + 0.45, 0.3), KEY, 0.2),
+          box((W - 0.1, 0.5, 0.6), (0, -L / 2 + 0.95, 1.05), "glass", 0.08, rot=(0.35, 0, 0)),
+          box((W + 0.02, 2.6, 0.16), (0, 0.5, 1.0), "cream", 0.02),
+          box((0.08, 2.0, 0.08), (-0.6, 0.7, 1.92), "trim", 0.0),
+          box((0.08, 2.0, 0.08), (0.6, 0.7, 1.92), "trim", 0.0),
+          box((1.3, 0.08, 0.06), (0, 0.0, 1.94), "trim", 0.0),
+          box((1.3, 0.08, 0.06), (0, 1.4, 1.94), "trim", 0.0),
+          box((W + 0.04, 0.2, 0.22), (0, -L / 2 + 0.06, 0.3), "trimMid", 0.06),
+          box((W + 0.04, 0.2, 0.22), (0, L / 2 - 0.06, 0.3), "trimMid", 0.06)]
+    for s in (-1, 1):
+        va.append(box((0.04, 0.7, 0.45), (s * (W / 2 + 0.01), -L / 2 + 1.25, 1.2), "glass", 0.02))
+    va += wheels((-0.86, 0.86), (-1.35, 1.4)) + lights(-L / 2, L / 2, 0.7)
+    out.append(node("Car_Van", va))
+    return out
+
+
+GROUPS = [build_garage, build_characters, build_landmarks, build_cars]
 
 
 def run():
