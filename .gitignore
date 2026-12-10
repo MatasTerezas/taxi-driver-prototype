@@ -16,7 +16,7 @@ Claude Code outputs/
 wrong_routing/
 wrong_stuff/
 
-# Task brief (kept local)
+# Task brief (kept local): any PDF at the repo root
 /*.pdf
 
 # Personal Claude Code settings

@@ -1,4 +1,4 @@
-# DESIGN — Taxi Driver: core-loop prototype
+# DESIGN — Taxi Driver prototype
 
 > v1.6 · 2026-12-10 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"; v1.4 phase 9: carpool arrow fix, road edge art, a longer run with real stops, see §9 "Phase 9"; v1.5 phase 9 hero assets: garage, characters, landmarks, traffic cars, see §13). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
@@ -21,7 +21,7 @@
 
 Notes on the brief:
 
-- **Objective count:** R4 says "5–10 objectives", but §4 says "10 objectives … about 10–15 min in total". We build **10**.
+- **Objective count:** R4 allows five to ten objectives, while the brief's intro section asks for ten adding up to about 10–15 minutes. We build **10**.
 - **Tips and spending:** neither appears in R1/R2, only in the scoring table. They are scored, so both are core.
 - **Effort:** the expected effort is ~8 hours. So every objective reuses one ride system with different parameters (§9), and §14 says what gets cut first.
 
@@ -34,7 +34,7 @@ Notes on the brief:
 | Language | TypeScript (strict) | Catches mistakes in AI-written code at build time; costs nothing with Vite. |
 | Rendering | three.js `WebGLRenderer` (WebGL2) | Small, mature, best glTF support. `WebGPURenderer` still varies more across mid-range Android/iOS, which isn't worth the risk in a prototype. |
 | Build / dev | Vite; `vite --host` to test on a phone over Wi-Fi | Instant reload, and real-device testing from day one. |
-| Car & collisions | Custom arcade controller on the XZ plane; circle-vs-box collisions against the city grid. **No physics engine.** | "Arcade, not sim": we tune grip, drift and bounce directly instead of fighting a vehicle sim. The car can't flip, tunnel, or get stuck in ways a physics engine invents. Saves ~1–2 MB of wasm. Rapier stays a fallback if props ever need real tumbling. |
+| Car & collisions | Custom arcade controller on the XZ plane; circle-vs-box collisions against the city grid. **No physics engine.** | Arcade handling (R3): we tune grip, drift and bounce directly instead of fighting a vehicle sim. The car can't flip, tunnel, or get stuck in ways a physics engine invents. Saves ~1–2 MB of wasm. Rapier stays a fallback if props ever need real tumbling. |
 | UI / HUD | Plain DOM + CSS over the canvas | Sharp text at any pixel ratio, easy safe-area handling, no framework overhead (no React). |
 | Input | Own Pointer Events joystick + keyboard fallback | ~100 lines. We need a custom feel (floating origin, dead zone, curves) that libraries make awkward. |
 | Audio | Thin Web Audio wrapper (no library) | The engine loop needs smooth `playbackRate` changes. The iOS unlock is a few lines. One less dependency. |
@@ -47,7 +47,7 @@ Considered and rejected:
 
 - **Babylon.js:** more built in (physics, inspector, GUI), but a heavier bundle, and we need none of the extras.
 - **PlayCanvas:** excellent mobile performance, but its strength is the browser editor. That fits a text-first Claude Code workflow worse.
-- **Godot 4 / Unity web export:** strong engines, but several MB of engine runtime must download and compile before the first frame. That hurts the "first input within 15 s" rule, and mobile browsers aren't their main target.
+- **Godot 4 / Unity web export:** strong engines, but several MB of engine runtime must download and compile before the first frame. That hurts the 15 s first-input limit, and mobile browsers aren't their main target.
 
 ## 3. Core loop
 
@@ -81,7 +81,7 @@ Two buttons add depth without being required: **Brake** (handbrake) and **Exit**
 | On foot | Drag | Walk/run toward the drag direction (screen-relative). Speed follows how far you drag. |
 | Get in (R1) | Stand within ~2 m of the cab door | A ring around the door fills in ~0.7 s, then you hop in automatically. Walking away drains the ring fast. No button. |
 | Driving | Drag | The car turns toward the drag direction (screen-relative; the camera never rotates) and accelerates by drag distance. "Point where you want to go." |
-| Sharp turn at speed | Drag far to the side or back | Automatic drift: tire marks, smoke, a small boost when it ends. Easy to trigger, rewarding to chain. This is the "fun to master" layer. |
+| Sharp turn at speed | Drag far to the side or back | Automatic drift: tire marks, smoke, a small boost when it ends. Easy to trigger, rewarding to chain. This is the mastery layer. |
 | Handbrake (skill) | Hold the **Brake** button (bottom right, ≥ 72 px, shown only while driving) | **While turning:** rear grip drops, so drifts start at lower speed, run tighter and last longer, and a longer handbrake drift earns a bigger boost. **Going straight:** a hard stop in under 0.5 s from top speed at any level. Optional: casual players never need it, because letting go already brakes. |
 | Stop | Let go | A strong arcade brake. From top speed: ~0.52 s / ~3.7 m at Lv0 (14.9 m/s), ~0.73 s / ~9.4 m at Engine Lv5 (26.5 m/s). Engine levels strengthen the brakes. Stopping is how you pick up and drop off. |
 | Reverse | Drag opposite the car's facing while slow or blocked | Reverses, so three-point turns are never needed. Reverse tops out at 45% of the current forward top speed (24 km/h at Lv0, 43 km/h at Engine Lv5) and uses the same acceleration, so Turbo quickens it too. |
@@ -137,7 +137,7 @@ In order of impact:
 3. **Drift:**
    - Tire marks (pooled decals), smoke puffs and a squeal.
    - On exit, a small boost plus a camera zoom kick.
-   - Two ways in: an automatic drift on sharp turns (easy to pick up), and the handbrake for controlled, longer drifts with a bigger boost (fun to master).
+   - Two ways in: an automatic drift on sharp turns (for newcomers), and the handbrake for controlled, longer drifts with a bigger boost (the skill layer).
 4. **Soft collisions:**
    - Hitting walls or cars gives a bounce, a "boing" and a small shake. No damage.
    - Cosy props (cones, bins, flower pots) tumble when hit.
@@ -224,7 +224,7 @@ In order of impact:
 | ~3 s | An animated hand appears: "Drag to walk". Input unlocks. | **First input (~4 s)** | Joystick |
 | 4–9 s | Walk ~4 m to the cab. The ring fills and you hop in: door thunk, engine starts, the camera pulls back. | Walks, stands close | R1 enter with progress cue |
 | 9–16 s | "Drag to drive." A short gentle curve (~7 s) with a trail of coins invites the first turns. | Drives | Steering, speed |
-| 16–21 s | A passenger waves at the corner ahead (hail icon). Hint: "Let go to stop". | Releases near them | R2 stop to accept |
+| 16–21 s | A passenger waves at the corner ahead (hail icon). Hint: "Let go to stop". | Releases near them | R2 pickup by stopping |
 | 21–36 s | The route line appears. Drive ~1.5 blocks to the bakery and stop in the glowing zone. | Follows the line | R2 route guidance, drop-off |
 
 > **As built (v0.9, 2026-12-06), retuned for the Lv0 cab (14.9 m/s):** the glide is 2.8 s from a 70 m wide view north of the driver (a tap or any key skips). The passenger waits ~65 m ahead on the cab's own street, with a trail of five $1 coins drifting toward their kerb. The ride is ~110 m by road with two turns (~12 s at the Lv0 cruise speed; human timing pending). The garage goal pill and arrow stay hidden until O1, so the intro shows one idea at a time. A headless bot run unlocked input 4.0–4.3 s after page open (dev server, desktop CPU; a phone check is pending).

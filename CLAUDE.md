@@ -1,7 +1,7 @@
 # CLAUDE.md — Taxi Driver prototype (game prototyper task)
 
 ## Project
-Cosy top-down taxi game for mobile, portrait, running in the browser: walk to the cab, drive passengers, spend fares on upgrades.
+A relaxed, top-down taxi game for portrait phones in the browser: you walk to your cab, give people rides and buy upgrades with the fares.
 This is a game prototyper task. The brief (a PDF in this folder, gitignored) is the source of truth;
 `docs/DESIGN.md` is the agreed design. Deliverable: a Git link (plus a playable URL). The brief expects ~8 hours of effort,
 so prefer the simplest thing that plays well.
@@ -89,13 +89,13 @@ so prefer the simplest thing that plays well.
 ## Requirements (binding, from the brief)
 | ID | Requirement |
 |---|---|
-| R1 Core | Enter/leave the car: get in by standing close (with a progress cue); leave the cab when stopped |
-| R2 Core | Earn money: search for passengers, stop to accept them, route guidance, ride to destination, collect cash |
-| R3 Top priority | Feel: arcade, not sim. Easy to pick up, fun to master |
-| R4 Design | 10 objectives, 30–90 s each, **measured**, ~10–15 min total, teaching the basic loop |
-| Intro | First input within 15 s; whole intro ≤ 60 s |
-| Design / Controls | Casual, wide mobile audience, visually appealing, quality over quantity; intuitive, satisfying controls |
-| Platform | Mobile, portrait, web. Deliverable: Git link |
+| R1 Core | Getting in and out: the player boards by standing next to the cab while a visible cue fills; they can step out once the cab has stopped |
+| R2 Core | Rides pay: find someone who wants a ride, stop to let them in, follow on-screen guidance to their stop, get paid |
+| R3 Top priority | Handling: arcade-style, quick to learn with room to get good |
+| R4 Design | 10 objectives of 30–90 s each, timed for real (**measured**), about 10–15 min together, teaching the core loop |
+| Intro | Player input within the first 15 s; the intro is over by 60 s |
+| Design / Controls | For a broad casual mobile audience; good-looking; polish over volume; controls that feel natural and rewarding |
+| Platform | Portrait phones, in the browser. Deliverable: a Git repository link |
 
 Scoring: Feel 35% · Intro & objectives 25% · Core loop (enter/exit, rides, tips, spending) 20% · Stability (no stuck states, stable mobile fps) 10% · AI workflow 10%.
 
