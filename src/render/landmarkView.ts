@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heroArt, type HeroPiece } from '../config/heroArt';
 import type { ErrandId } from '../config/objectives';
-import { newPlacement, placeLandmarks, storefront, type PropPlacement } from '../world/landmarks';
+import { newPlacement, placeLandmarks, roofTile, storefront, type PropPlacement, type RoofSpot } from '../world/landmarks';
 import type { CurbSpot } from '../world/roadGraph';
 import type { TownGrid } from '../world/townGrid';
 import { paletteMaterial } from './paletteMaterial';
@@ -29,6 +29,9 @@ export class LandmarkView {
   private readonly pos = new THREE.Vector3();
   private readonly scl = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly roof: RoofSpot = { x: 0, z: 0, top: 0 };
+  /** Roof heights from the kit town (A2), set once it is built; null keeps every prop on the sidewalk. */
+  private roofTop: ((col: number, row: number) => number) | null = null;
 
   /** Null if the awning is missing (no landmarks; the town stays as it was). */
   static create(grid: TownGrid, spots: readonly CurbSpot[], pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>): LandmarkView | null {
@@ -36,7 +39,12 @@ export class LandmarkView {
     return new LandmarkView(grid, spots, pieces);
   }
 
-  private constructor(grid: TownGrid, spots: readonly CurbSpot[], pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>) {
+  /** The kit town's roof lookup, for rooftop props on stops whose facade faces away from the camera. */
+  useRoofs(roofTop: (col: number, row: number) => number): void {
+    this.roofTop = roofTop;
+  }
+
+  private constructor(private readonly grid: TownGrid, spots: readonly CurbSpot[], pieces: ReadonlyMap<HeroPiece, THREE.BufferGeometry>) {
     this.root.name = 'landmarks';
     const mat = paletteMaterial();
     const parts: THREE.BufferGeometry[] = [];
@@ -78,7 +86,15 @@ export class LandmarkView {
       this.pop = 0;
       this.awning.visible = want !== null;
       if (want && spot) {
-        storefront(spot, this.a, this.p);
+        let roof: RoofSpot | null = null;
+        if (this.roofTop) {
+          const t = roofTile(this.grid, spot);
+          this.roof.x = this.grid.centerX(t.col);
+          this.roof.z = this.grid.centerZ(t.row);
+          this.roof.top = this.roofTop(t.col, t.row);
+          roof = this.roof;
+        }
+        storefront(spot, this.a, this.p, roof);
         this.awning.setColorAt(0, this.tint.setHex(LM.errands[want].tint));
         if (this.awning.instanceColor) this.awning.instanceColor.needsUpdate = true;
         const prop = this.props.get(want);

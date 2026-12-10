@@ -26,11 +26,34 @@ function tileZ(grid: TownGrid, row: number): number {
   return grid.centerZ(0) + row * grid.tileSize;
 }
 
+/** The house behind a kerb spot: its tile centre and roof top, m (`top` 0 = unknown, e.g. the greybox town). */
+export interface RoofSpot {
+  x: number;
+  z: number;
+  top: number;
+}
+
+/**
+ * The camera looks north and never turns (config/camera.ts), so a facade facing north (a stop on the south
+ * side of a road) is behind its own house as seen on screen.
+ */
+export function facesAway(spot: CurbSpot): boolean {
+  return spot.nz < -0.5;
+}
+
+/** The building tile behind a kerb spot (the spot's normal points from the facade to the road). */
+export function roofTile(grid: TownGrid, spot: CurbSpot): { col: number; row: number } {
+  const back = grid.tileSize * 0.3;
+  return { col: grid.colAt(spot.x - spot.nx * back), row: grid.rowAt(spot.z - spot.nz * back) };
+}
+
 /**
  * The storefront of a kerb stop (phase 9): the awning on the facade behind the spot, facing the road, and the
- * icon prop on the sidewalk beside it. Writes into `awning` / `prop` (reused, no allocation).
+ * icon prop on the sidewalk beside it. Phase 10 (A2): where the facade faces away from the camera and the
+ * house's roof is known, the prop stands on the ridge instead, larger and turned to the camera, because the
+ * house hides the sidewalk behind it. Writes into `awning` / `prop` (reused, no allocation).
  */
-export function storefront(spot: CurbSpot, awning: PropPlacement, prop: PropPlacement): void {
+export function storefront(spot: CurbSpot, awning: PropPlacement, prop: PropPlacement, roof: RoofSpot | null = null): void {
   const yaw = Math.atan2(spot.nx, spot.nz);
   awning.x = spot.x - spot.nx * LM.awningBack;
   awning.z = spot.z - spot.nz * LM.awningBack;
@@ -42,6 +65,13 @@ export function storefront(spot: CurbSpot, awning: PropPlacement, prop: PropPlac
   prop.y = TOWN_LOOK.curbHeight;
   prop.yaw = yaw;
   prop.scale = LM.propScale;
+  if (roof && roof.top > 0 && facesAway(spot)) {
+    prop.x = roof.x;
+    prop.z = roof.z;
+    prop.y = roof.top - LM.roofSink;
+    prop.yaw = 0;
+    prop.scale = LM.roofPropScale;
+  }
 }
 
 export function newPlacement(piece: HeroPiece, tint = -1): PropPlacement {

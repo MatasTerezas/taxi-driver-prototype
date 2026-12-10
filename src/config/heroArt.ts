@@ -106,6 +106,12 @@ export const heroArt = {
      */
     propSide: 3.8,
     propScale: 1.6,
+    /**
+     * Phase 10 (A2): a stop on the south side of a road has its facade behind its own house (the camera looks
+     * north), so its prop goes on the roof ridge: this much bigger, and sunk this far into the ridge, m.
+     */
+    roofPropScale: 2.4,
+    roofSink: 0.3,
     /** Pop-in when a stop becomes the next errand, s. */
     popTime: 0.35,
     /** The intro drop-off (PLACES.introDest) is the bakery, for good. */

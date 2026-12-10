@@ -24,6 +24,8 @@ interface PieceInstances {
 export class KitTownView {
   readonly root = new THREE.Group();
   private readonly pieces: PieceInstances[] = [];
+  /** Highest roof point per building tile (row * cols + col), m; 0 = no house there. */
+  private readonly roofs: Float32Array;
   private readonly sectorsX: number;
   private readonly sectorsZ: number;
   private lastKey = -1;
@@ -49,6 +51,16 @@ export class KitTownView {
     const s = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
     const c = new THREE.Color();
+    this.roofs = new Float32Array(grid.cols * grid.rows);
+    const houses: readonly TownPiece[] = townArt.houses;
+    for (const pl of placements) {
+      const geo = geometries.get(pl.piece);
+      if (!geo || !houses.includes(pl.piece)) continue;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const t = grid.rowAt(pl.z) * grid.cols + grid.colAt(pl.x);
+      const top = pl.y + (geo.boundingBox?.max.y ?? 0) * pl.scale;
+      if (t >= 0 && t < this.roofs.length && top > (this.roofs[t] ?? 0)) this.roofs[t] = top;
+    }
 
     for (const piece of TOWN_PIECES) {
       const list = placements.filter((pl) => pl.piece === piece);
@@ -84,6 +96,12 @@ export class KitTownView {
       this.root.add(mesh);
       this.pieces.push({ mesh, mats, cols, start });
     }
+  }
+
+  /** The roof top of the house on tile (col, row), m, or 0 when there is none (errand rooftop props, A2). */
+  roofTop(col: number, row: number): number {
+    if (col < 0 || row < 0 || col >= this.grid.cols || row >= this.grid.rows) return 0;
+    return this.roofs[row * this.grid.cols + col] ?? 0;
   }
 
   /** Total triangles of every placed instance (what drawing the whole town at once would cost). */

@@ -155,6 +155,8 @@ const townReady = new Promise<void>((resolve) => {
       const used = useHero(heroPieces);
       kitTown = new KitTownView(grid, pieces, dressTown(grid, used.reserved), used.garage);
       townRoot.add(kitTown.root);
+      const town = kitTown;
+      landmarkView?.useRoofs((col, row) => town.roofTop(col, row));
       resolve();
     },
     (err: unknown) => {
