@@ -1,6 +1,6 @@
 # DESIGN — Taxi Driver: core-loop prototype
 
-> v1.5 · 2026-12-09 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"; v1.4 phase 9: carpool arrow fix, road edge art, a longer run with real stops, see §9 "Phase 9"; v1.5 phase 9 hero assets: garage, characters, landmarks, traffic cars, see §13). Decisions: §15; changes: Changelog.
+> v1.6 · 2026-12-10 · **approved in full** (§9 objectives approved after review, with timing-safety changes; §4 fixed-anchor joystick and §6 handling from real-phone feedback; §7 shop as built, reworked to Lv0–5 progression in v0.7, rebased in v0.8; §8 intro and §9 O1–O3 built in v0.9; §9 O4–O10 built in v1.1, details in §9 "Built so far"; v1.2 phase 7 rework from the user's phone run: level tiers, errand stops, steady tip drain, calibrated cake, fair traffic, see §9 "Phase 7"; v1.3 phase 8 fixes: O3 flow, step guidance, routing fix, tip grace, Lv4 in the story, see §9 "Phase 8"; v1.4 phase 9: carpool arrow fix, road edge art, a longer run with real stops, see §9 "Phase 9"; v1.5 phase 9 hero assets: garage, characters, landmarks, traffic cars, see §13). Decisions: §15; changes: Changelog.
 > Every number below is a starting value for tuning (it will live in config files), not a promise.
 
 ## 1. What the brief asks, and how this design answers it
@@ -362,6 +362,21 @@ All timings use **active play time** (paused time excluded, §11). Values live i
     | slow | 57.4 (54–63) | 73.0 (71–75) | 82.5 (76–90)* | 79.9 (79–82)* | 63.7 (63–65) | 90 | 76.4 (72–82)* | 80.4 (79–81)* |
 
   - **Story runs (v1.5):** fast 9:24, human 13:15, slow 12:11; all end with Lv4 everywhere. In the human story run O6 reached its 90 s graceful end once (the per-objective runs stay under it). Estimate unchanged: fast × 1.13 ≈ 10:37 plus the stops, **~10:45–11:00**.
+- **Phase 10 (v1.6, 2026-12-10): after the user's phase 9 phone run** (10:21 active, fps good; O5 80.8 s and O6 76.3 s over their 45–75 s ranges).
+  - **Why O5/O6 ran long for a player but not the bot:** elsewhere the user ran ~1.04 × the fast story bot; on O5 1.45 × and on O6 1.32 × (drifting for the thrill tip and braking gently with the cake cost a person far more than the autopilot). So they shrink more than the bot numbers suggest: **O5 ride 31 → 24 s, O6 31 → 26 s** (both keep their two stops). Estimate for the user: O5 ~70 s, O6 ~68 s; a newcomer at 1.2 × that stays under 90 s.
+  - **Where the time went:** O3's test-drive gate moved one street east (col 19, was 16): longer park → gate → garage → gate legs and still a long straight north for the speed pass (fast bot 48 s, was 39; flat-out floor 34 s). O7 showcase fill 33 → 35 s. **Not O4 or O10:** at O4 32 s (or a longer pickup) the human story bot hit the 90 s end on all three seeds, and O10 with a longer pickup did so on one seed; both have no spare range for a typical player. O7 at 37 s doubled back on one seed (71 s fast). O1/O9 longer pickups only added noise.
+  - **Bot runs (v1.6).** Active seconds, mean (min–max), * = assist:
+
+    | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
+    |---|---|---|---|---|---|---|---|---|
+    | fast | 42.2 (40–47) | 51.2 (49–52) | 48.1 (44–52) | 51.6 (48–54) | 51.2 (48–55) | 90 | 49.0 (44–54) | 51.3 (49–54) |
+    | human | 63.0 (61–66) | 77.1 (75–79)* | 72.2 (66–78)* | 73.3 (71–78)* | 66.1 (65–67) | 90 | 69.9 (66–72) | 76.6 (74–78)* |
+    | slow | 57.4 (54–63) | 73.0 (71–75) | 71.9 (68–76)* | 75.1 (74–77)* | 66.8 (65–69) | 90 | 76.4 (72–82)* | 80.4 (79–81)* |
+
+  - **Story runs on three seeds (4242, 777, 31337; was one):** fast 9:27–9:41, **human 13:05–13:19**, slow 12:10–12:13. No objective reaches its 90 s end in any of the nine runs (v1.5: the human run hit it in O6). All end with Lv4 everywhere.
+  - **Estimate for the user:** 10:10–10:35 (per-objective ratios from the phone run give ~10:11; the flat 1.10 × fast story gives ~10:34). The targets pull against each other: the human bot runs ~1.45 × the fast bot and the user ~1.04 ×, so every second added for the user costs the human bot ~1.4 s; 13:30 for the human bot caps the user at about 10:30. The phone run decides.
+  - **Errand storefronts south of a road:** the camera looks north, so a facade facing north is behind its own house. Those stops now put the icon prop on the house's roof ridge (×2.4, turned to the camera; roof height from the kit house on that tile); the awning stays on the facade and peeks over. Stops facing the camera and the greybox town keep the sidewalk prop.
+  - **iOS Safari review (no iPhone tested):** audio unlock retried on every trusted gesture (touchend, click, pointerup, keydown) and after an interruption, never while paused; `100%`/`vh` fallbacks before `dvh` (iOS < 15.4); a WebGL 2 check with a message instead of a stuck loading bar. Already fine: `viewport-fit=cover` + `env(safe-area-inset-*)` on every HUD edge, `touch-action: none` on the page with `pan-y` only in the shop list, `gesturestart` blocked, pointer capture with `pointercancel`/`lostpointercapture` releases, `navigator.vibrate` guarded (iOS has none), pixel ratio ≤ 1.5, asset URLs from the Vite base, greybox fallback after a load failure or timeout. Known: the iPhone silent switch mutes Web Audio (left as is: a casual game should respect it).
 - **Bot runs (v1.3, superseded):** same profiles and seeds. Active seconds, mean (min–max), * = the assist fired; "player~" = fast × 1.25:
 
   | | O1 | O4 | O5 | O6 | O7 | O8 | O9 | O10 |
@@ -588,6 +603,9 @@ All timings use **active play time** (paused time excluded, §11). Values live i
 
 ## Changelog
 
+- **v1.6 · 2026-12-10 (phase 10, part A: from the user's phase 9 phone run)**
+  - §9 O5 24 s and O6 26 s rides (phone 80.8 / 76.3 s), O3 gate one street east, O7 fill 35; story bot on three seeds; numbers and the user estimate in §9 "Phase 10".
+  - Errand props on the roof for stops south of a road; iOS review: WebGL 2 message (no stuck loading bar), audio unlock, dvh fallback (details in §9 "Phase 10").
 - **v1.5 · 2026-12-09 (phase 9, part B: hero assets)**
   - §13 hero assets from Blender (one 200 KB GLB, placeholders as fallback): garage with open bays and roller doors, characters on one rig with named looks, errand storefronts for all 10 stops, bakery, park and harbour landmarks, three traffic cars. Measured 25–47 draw calls, 33–64k triangles.
   - Map: garage and pad swapped so the bays face the camera; O7 photographer follows the pad; O10 29 s (was 31) after the swap; bot and story numbers in §9.
