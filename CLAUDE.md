@@ -116,8 +116,10 @@ taxi-driver-prototype/
 ├── Claude Code outputs/                    # the user's own files — gitignored, never touch
 ├── wrong_routing/                          # the user's bug screenshots — gitignored, never edit or move
 ├── wrong_stuff/                            # the user's bug screenshots — gitignored, never edit or move (may delete once fixed)
-├── index.html, package.json, tsconfig.json, vite.config.ts, .gitattributes
-├── art/                                    # Blender sources (*.blend, town_build.py, hero_build.py, committed); raw exports *.raw.glb and kits/ (CC0 zips) gitignored
+├── README.md                               # public overview: play link, controls, R1–R4, measured lengths, run/build
+├── .github/workflows/deploy.yml            # GitHub Pages: npm ci, tests, Vite build, deploy
+├── index.html, package.json, tsconfig.json, vite.config.ts (Pages base /taxi-driver-prototype/ for build/preview), .gitattributes
+├── art/                                    # Blender sources (*.blend, town_build.py, hero_build.py, blend_clean.py strips local paths before commit); raw exports *.raw.glb and kits/ (CC0 zips) gitignored
 ├── public/assets/                          # optimized .glb: cab, town (kit), hero (garage, characters, landmarks, cars) — npm run assets:cab / assets:town / assets:hero
 ├── src/
 │   ├── main.ts                             # wiring only: stage, game, views, input, HUD, loop, ?debug
@@ -134,6 +136,7 @@ taxi-driver-prototype/
 │   ├── DESIGN.md                           # design + performance budget
 │   ├── ART.md                              # style guide: palette, light, shapes, budgets, naming, CC0 kits
 │   ├── CREDITS.md                          # third-party CC0 packs
+│   ├── AI_WORKFLOW.md                      # public, curated summary of the AI workflow
 │   └── ai-workflow/prompt-log.md           # prompt log — gitignored, local only
 └── handoffs/                               # dated session handoffs — gitignored, local only
 ```
@@ -162,3 +165,4 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Phase 9A: carpool arrow fix, road edge art (quay, kerbs, plazas), run length ~11 min (new stops) | DONE 2026-12-09 (tests, bots, headless browser; phone timed run pending); DESIGN v1.4 |
 | Phase 9B: hero assets (garage, characters, errand storefronts + landmarks, traffic cars) from Blender | DONE 2026-12-09 (tests, build, headless screenshots, fallback checked; phone run 2026-12-10: 10:21, fps good); DESIGN v1.5 |
 | Phase 10A: O5/O6 trim (time to O3/O7), rooftop errand props, iOS Safari review | DONE 2026-12-10 (tests, 9 story bot runs, headless browser; phone timed run pending; no iPhone test); DESIGN v1.6 |
+| Phase 10B: README, AI_WORKFLOW.md, repo hygiene (neutral wording, .blend paths), Pages workflow + base, fresh-clone test | DONE 2026-12-10 (build, preview under the Pages path, fresh clone: npm ci + tests + build); remote + push waiting on the user |
