@@ -2,6 +2,7 @@
   "name": "taxi-driver-prototype",
   "private": true,
   "version": "0.1.0",
+  "description": "Portrait mobile web taxi game prototype: walk to the cab, drive passengers, buy upgrades (three.js, Vite, TypeScript)",
   "type": "module",
   "scripts": {
     "dev": "vite",
