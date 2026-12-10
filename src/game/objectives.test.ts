@@ -384,8 +384,9 @@ describe('30 s floors (DESIGN §9 timing safety): the fastest possible run of ev
       Math.min(...ts.map((t) => driveLeg(steps, t, standing)));
     const floor = leg(toPark, tStart, true) + leg(toPad, tStart, false) + shopTuning.openDelay + leg(toPad, tUp, true);
     expect(competent(floor)).toBeGreaterThanOrEqual(objectiveTiming.floorSec);
-    // And not long for a first-timer (DESIGN §9 range 35–55 s; ~1.5× the perfect run in phase 6 phone timings).
-    expect(floor).toBeLessThan(32);
+    // And not long for a first-timer (DESIGN §9 range 35–55 s). Phase 10: the gate moved one street east to take
+    // time from O5/O6 (34 s flat out; the fast bot runs O3 in 48 s, its human profile in 73 s).
+    expect(floor).toBeLessThan(36);
   });
 });
 

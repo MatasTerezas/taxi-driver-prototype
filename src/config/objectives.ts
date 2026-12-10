@@ -43,13 +43,13 @@ export const PLACES = {
    */
   scarfOwner: { col: 4, row: 4 },
   /**
-   * O3 test-drive gate (was "speed trap"): on the street just east of the garage, mid-block between the row-1
-   * and row-4 crossings, at the end of a 135 m straight north from the garage, so the upgraded pass has room
-   * to show its speed. Phase 7: the garage opens at O3, so the first pass is at Lv0 and the second at Lv1 at
-   * most; park → gate → garage → gate is ~29 s flat out (~38 s for a competent player, objectives.test.ts).
-   * Was col 25, row 5.5 (~42 s flat out with the slower tiered cab).
+   * O3 test-drive gate (was "speed trap"): one street east of the garage's own, mid-block between the row-1
+   * and row-4 crossings, at the end of a straight north (165 m from the garage's row-19 street), so the upgraded pass
+   * has room to show its speed. Phase 7: the garage opens at O3, so the first pass is at Lv0 and the second at
+   * Lv1 at most. Phase 10: col 19 (was 16) moves ~9 s of play here from O5/O6 (fast bot 48 s, was 39);
+   * park → gate → garage → gate is ~34 s flat out (objectives.test.ts). Col 22 made it 54 s, the top of the range.
    */
-  speedGate: { col: 16, row: 2.5 },
+  speedGate: { col: 19, row: 2.5 },
   /**
    * O7 photographer: the kerb just east of the garage pad, so the showcase starts as the shop closes. Phase 9:
    * the pad moved south of the garage (row 18), so the garage's open bay faces the camera.
@@ -533,7 +533,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     id: 'O5',
     name: 'Thrill Seeker',
     teaches: 'Drifting and the drift boost; the Brake/handbrake button (one-time hint)',
-    // Phase 9: two stops on the ride (fast bot 57 s, ~64 s estimated for a player).
+    // Phase 10: the user's phone run took 80.8 s (drifting costs a player more than the bot), so the ride is
+    // shorter: fast bot 48 s, ~68 s for that player.
     targetSec: 62,
     rangeSec: [45, 75],
     assist: 'brakeHint',
@@ -542,8 +543,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     floor: true,
     hailing: 1,
     // Phase 9: two stops on the way (skate shop, ice cream): three legs of corners to drift through and two more
-    // launches, so the drift lesson gets more practice (31 s, was 29 s direct; one stop led back at Lv2).
-    ride: { passenger: 'thrill', tipRule: 'thrill', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 31, errands: ['skateShop', 'iceCream'] } },
+    // launches, so the drift lesson gets more practice (31 s, was 29 s direct; one stop led back at Lv2). Phase 10: 24 s.
+    ride: { passenger: 'thrill', tipRule: 'thrill', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 24, errands: ['skateShop', 'iceCream'] } },
     garage: 'upgrades',
     maxLevels: LV2,
     startToast: '\u{1F60E} A thrill seeker!',
@@ -574,7 +575,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
     hailing: 1,
     // Labelled stops on the way to the party: a stop with a cake aboard is the lesson (brake gently). Phase 8:
     // balloons, 26 s. Phase 9: candles too, 31 s (three legs fit at Lv2 leading on; one stop at 27+ doubled back).
-    ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 31, errands: ['candles', 'balloons'] } },
+    // Phase 10: 26 s (the user's phone run took 76.3 s; fast bot now 52 s, ~68 s for that player).
+    ride: { passenger: 'careful', tipRule: 'careful', pickupSec: [5, 9], spawnMin: 0, spawnMax: 0, dest: { kind: 'duration', fastestSec: 26, errands: ['candles', 'balloons'] } },
     garage: 'upgrades',
     maxLevels: LV2,
     startToast: '\u{1F382} Grandma has a cake!',
@@ -612,8 +614,8 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       // A photo stop for the new paint, then the seafront; grown so the whole objective takes a competent
       // player ≥ 30 s wherever the shop stop was (phase 7: a labelled stop instead of checkpoints).
       // fillToSec 33 (phase 9, was 25): a second photo stop at the lookout; with two stops the showcase grows
-      // without doubling back (one stop at 26+ did).
-      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop', 'lookout'], endNear: 'seafront', fillToSec: 33 },
+      // without doubling back (one stop at 26+ did). Phase 10: 35 (37 doubled back on one seed, 71 s fast).
+      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop', 'lookout'], endNear: 'seafront', fillToSec: 35 },
     },
     garage: 'all',
     maxLevels: LV3,

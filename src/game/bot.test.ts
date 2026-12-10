@@ -501,18 +501,23 @@ function story(profile: Profile, seed: number): StoryResult {
   };
 }
 
+/** Phase 10: three story seeds per profile (one seed hid how often O6 reached its 90 s end). */
+const STORY_SEEDS = [4242, 777, 31337];
+
 describe('story runs (phase 8): the whole game on one save, intro → O10', () => {
   for (const profile of PROFILES) {
     it(`${profile.name}: finishes every objective, and the story pays for Lv4 on every upgrade`, () => {
-      const res = story(profile, 4242);
       const fmt = (sec: number): string => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
-      console.log(
-        `story ${profile.name}: total ${fmt(res.total)} (${res.total.toFixed(0)} s) · ${res.rows.map((x) => `${x.id} ${x.active.toFixed(0)}${x.graceful ? '!' : ''}`).join(' ')} · levels ${res.levels} · $${res.money} left, Lv4 needs $${res.toLv4}`,
-      );
-      expect(res.rows.map((x) => x.id)).toEqual(OBJECTIVES.map((o) => o.id));
-      // O3 (and the rest) never needs the 90 s rescue for the fast player.
-      if (profile.name === 'fast') expect(res.rows.filter((x) => x.graceful).map((x) => x.id)).toEqual([]);
-      expect(res.money, `${profile.name}: money left vs Lv4 still to buy`).toBeGreaterThanOrEqual(res.toLv4);
+      for (const seed of STORY_SEEDS) {
+        const res = story(profile, seed);
+        console.log(
+          `story ${profile.name} seed ${seed}: total ${fmt(res.total)} (${res.total.toFixed(0)} s) · ${res.rows.map((x) => `${x.id} ${x.active.toFixed(0)}${x.graceful ? '!' : ''}`).join(' ')} · levels ${res.levels} · $${res.money} left, Lv4 needs $${res.toLv4}`,
+        );
+        expect(res.rows.map((x) => x.id)).toEqual(OBJECTIVES.map((o) => o.id));
+        // O3 (and the rest) never needs the 90 s rescue for the fast player.
+        if (profile.name === 'fast') expect(res.rows.filter((x) => x.graceful).map((x) => x.id)).toEqual([]);
+        expect(res.money, `${profile.name} seed ${seed}: money left vs Lv4 still to buy`).toBeGreaterThanOrEqual(res.toLv4);
+      }
     }, 240_000);
   }
 });
