@@ -54,7 +54,26 @@ const canvas = el<HTMLCanvasElement>('game');
 const pauseOverlay = el('pause');
 const rotateOverlay = el('rotate');
 
-const stage = new Stage(canvas);
+const stage = createStage();
+
+/**
+ * three.js needs WebGL 2 (iOS Safari 15+). Without it the page would stay on the loading bar, so it says why
+ * instead (DESIGN §10: no silent dead end). The probe uses its own canvas: a context made on the game canvas
+ * would fix its attributes (antialias) before three asks for them.
+ */
+function createStage(): Stage {
+  const probe = document.createElement('canvas').getContext('webgl2');
+  probe?.getExtension('WEBGL_lose_context')?.loseContext();
+  try {
+    if (!probe) throw new Error('WebGL 2 is not available');
+    return new Stage(canvas);
+  } catch (err) {
+    el('loading').classList.add('hidden');
+    el('hud').classList.add('hidden');
+    el('no-webgl').classList.remove('hidden');
+    throw err;
+  }
+}
 const grid = new TownGrid(TOWN_MAP, TILE_RULES, TILE_SIZE);
 const world = new TileCollisionWorld(grid);
 // Money and upgrades persist across reloads (DESIGN §7); a blocked localStorage just means no saving.

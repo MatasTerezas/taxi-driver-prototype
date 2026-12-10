@@ -5,6 +5,7 @@
  */
 export class GameAudio {
   private ctx: AudioContext | null = null;
+  private paused = false;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
 
@@ -18,12 +19,17 @@ export class GameAudio {
   private skidFilter: BiquadFilterNode | null = null;
 
   constructor() {
+    // iOS Safari only lets audio start inside a gesture it trusts (touchend / click, not always pointerdown),
+    // and it can leave the context 'interrupted' after a call or an app switch. So every gesture retries until
+    // the context runs; the listeners stay (cheap) for the next interruption.
     const unlock = (): void => {
       this.init();
-      if (this.ctx?.state === 'suspended') void this.ctx.resume();
+      const ctx = this.ctx;
+      if (ctx && ctx.state !== 'running' && !this.paused) void ctx.resume().catch(() => undefined);
     };
-    window.addEventListener('pointerdown', unlock, { capture: true });
-    window.addEventListener('keydown', unlock, { capture: true });
+    for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+      window.addEventListener(type, unlock, { capture: true, passive: true });
+    }
   }
 
   get ready(): boolean {
@@ -31,9 +37,10 @@ export class GameAudio {
   }
 
   setPaused(paused: boolean): void {
+    this.paused = paused;
     if (!this.ctx) return;
-    if (paused) void this.ctx.suspend();
-    else void this.ctx.resume();
+    if (paused) void this.ctx.suspend().catch(() => undefined);
+    else void this.ctx.resume().catch(() => undefined);
   }
 
   /**

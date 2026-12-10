@@ -26,7 +26,10 @@ body {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  /* 100% / vh first: browsers without dvh (iOS Safari < 15.4) keep a full-height frame instead of none. */
+  height: 100%;
   height: 100dvh;
+  width: min(100vw, calc(100vh * 9 / 16));
   width: min(100vw, calc(100dvh * 9 / 16));
   overflow: hidden;
   touch-action: none;
