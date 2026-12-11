@@ -94,7 +94,7 @@ export const heroArt = {
       photoStop: { prop: 'Prop_Camera', tint: 0x9b6ad6 },
       skateShop: { prop: 'Prop_Skate', tint: 0xff5fa2 },
       iceCream: { prop: 'Prop_IceCream', tint: 0xf4a261 },
-      lookout: { prop: 'Prop_Telescope', tint: 0x4aa3df },
+      lensShop: { prop: 'Prop_Telescope', tint: 0x4aa3df },
       candles: { prop: 'Prop_Candle', tint: 0xe8577e },
       pizza: { prop: 'Prop_Pizza', tint: 0xe0533d },
     } as const satisfies Record<ErrandId, { prop: string; tint: number }>,

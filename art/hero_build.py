@@ -425,7 +425,7 @@ def build_landmarks():
           ball(0.3, (0, 0, 2.45), "#F7E7C6", rings=4, segs=8),
           ball(0.08, (0.05, 0, 2.78), "red", rings=3, segs=6)]
     out.append(node("Prop_IceCream", on_post(ic, 0.9)))
-    # Lookout: a coin telescope on a post.
+    # Lens shop: a telescope (a very long lens) on a post.
     ts_ = [cyl(0.12, 1.1, (0, 0, 0), "trimMid", segs=8),
            box((0.3, 0.3, 0.22), (0, 0, 1.1), "trim", 0.04),
            cyl(0.14, 0.9, (0, -0.05, 1.42), "#4AA3DF", segs=8, axis="Y", rot=(0.25, 0, 0)),

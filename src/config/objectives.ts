@@ -107,6 +107,7 @@ export interface StepHints {
  * Errand stops (DESIGN §9 v1.2, phase 7): where a ride needs more length than one drop-off gives, the
  * passenger asks for a real, labelled stop on the way, with a reason, instead of an anonymous flag to drive
  * through. The cab stops in the zone as at a drop-off; the final destination shows once the errands are done.
+ * The kerb is picked per ride anywhere in town, so names and hints must fit any street (tested, phase 11).
  */
 export interface ErrandData {
   /** Beacon sign and edge arrow. */
@@ -126,7 +127,7 @@ export const ERRANDS = {
     name: 'Jeweller',
     ask: '\u{1F48D} The rings! Quick stop at the jeweller',
     hint: { icon: '\u{1F48D}', text: 'Stop at the jeweller' },
-    done: '\u{1F48D} Got the rings! Now the church',
+    done: '\u{1F48D} Got the rings! To the wedding',
   },
   florist: {
     icon: '\u{1F490}',
@@ -154,7 +155,7 @@ export const ERRANDS = {
     name: 'Photo spot',
     ask: '\u{1F4F8} New paint! A photo stop first',
     hint: { icon: '\u{1F4F8}', text: 'Stop at photo spot' },
-    done: '\u{1F4F8} Click! Now by the sea',
+    done: '\u{1F4F8} Click! Now a longer lens',
   },
   // Phase 9 (run length, meaningful): each new stop is a story beat and one more stop-and-launch to practise.
   skateShop: {
@@ -171,12 +172,13 @@ export const ERRANDS = {
     hint: { icon: '\u{1F366}', text: 'Drift for ice cream' },
     done: '\u{1F366} Yum! Now drift me home',
   },
-  lookout: {
-    icon: '\u{1F305}',
-    name: 'Lookout',
-    ask: '\u{1F305} And one at the lookout!',
-    hint: { icon: '\u{1F305}', text: 'Stop at the lookout' },
-    done: '\u{1F305} Gorgeous! Now by the sea',
+  // Phase 11: was a "Lookout" (a sea view), usually blocks from the water. A shop fits any street.
+  lensShop: {
+    icon: '\u{1F52D}',
+    name: 'Lens shop',
+    ask: '\u{1F52D} A longer lens, please!',
+    hint: { icon: '\u{1F52D}', text: 'Stop at lens shop' },
+    done: '\u{1F52D} Great zoom! Now by the sea',
   },
   candles: {
     icon: '\u{1F56F}\u{FE0F}',
@@ -613,9 +615,9 @@ export const OBJECTIVES: readonly ObjectiveData[] = [
       spawnMax: 0,
       // A photo stop for the new paint, then the seafront; grown so the whole objective takes a competent
       // player ≥ 30 s wherever the shop stop was (phase 7: a labelled stop instead of checkpoints).
-      // fillToSec 33 (phase 9, was 25): a second photo stop at the lookout; with two stops the showcase grows
+      // fillToSec 33 (phase 9, was 25): a second stop (the lens shop); with two stops the showcase grows
       // without doubling back (one stop at 26+ did). Phase 10: 35 (37 doubled back on one seed, 71 s fast).
-      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop', 'lookout'], endNear: 'seafront', fillToSec: 35 },
+      dest: { kind: 'duration', fastestSec: 12, errands: ['photoStop', 'lensShop'], endNear: 'seafront', fillToSec: 35 },
     },
     garage: 'all',
     maxLevels: LV3,

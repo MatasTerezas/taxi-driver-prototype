@@ -107,6 +107,21 @@ describe('objective data (R4, DESIGN §8–9)', () => {
     for (const id of Object.keys(ERRANDS)) expect(used.has(id as ErrandId), id).toBe(true);
   });
 
+  it('errand texts fit where the stop is (phase 11): any street, and the sea only as the next stop of a seafront ride', () => {
+    const place = /\b(sea|seafront|harbou?r|pier|beach|lookout|viewpoint|park|church)\b/i;
+    for (const [id, e] of Object.entries(ERRANDS)) {
+      for (const text of [e.name, e.ask, e.hint.text]) expect(text, id).not.toMatch(place);
+    }
+    for (const o of OBJECTIVES) {
+      const dest = o.ride?.dest;
+      if (dest?.kind !== 'duration' || !dest.errands) continue;
+      for (const [k, id] of dest.errands.entries()) {
+        const seaNext = k === dest.errands.length - 1 && dest.endNear === 'seafront';
+        if (!seaNext) expect(ERRANDS[id].done, `${o.id} ${id}`).not.toMatch(place);
+      }
+    }
+  });
+
   it('places sit where the map says: coins and gate on roads, the owner in the park', () => {
     const g = makeGame();
     const r = g.objectives;
