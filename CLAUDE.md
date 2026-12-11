@@ -137,6 +137,7 @@ taxi-driver-prototype/
 │   ├── ART.md                              # style guide: palette, light, shapes, budgets, naming, CC0 kits
 │   ├── CREDITS.md                          # third-party CC0 packs
 │   ├── AI_WORKFLOW.md                      # public, curated summary of the AI workflow
+│   ├── screenshots/                        # README images (headless captures, compressed)
 │   └── ai-workflow/prompt-log.md           # prompt log — gitignored, local only
 └── handoffs/                               # dated session handoffs — gitignored, local only
 ```
@@ -166,3 +167,4 @@ Tests sit next to their module (`*.test.ts`). Commands: `npm run dev` · `npm ru
 | Phase 9B: hero assets (garage, characters, errand storefronts + landmarks, traffic cars) from Blender | DONE 2026-12-09 (tests, build, headless screenshots, fallback checked; phone run 2026-12-10: 10:21, fps good); DESIGN v1.5 |
 | Phase 10A: O5/O6 trim (time to O3/O7), rooftop errand props, iOS Safari review | DONE 2026-12-10 (tests, 9 story bot runs, headless browser; phone timed run pending; no iPhone test); DESIGN v1.6 |
 | Phase 10B: README, AI_WORKFLOW.md, repo hygiene (neutral wording, .blend paths), Pages workflow + base, fresh-clone test | DONE 2026-12-10 (build, preview under the Pages path, fresh clone: npm ci + tests + build); remote + push waiting on the user |
+| Phase 11A: final phone run in README, errand names match their places (lens shop), README screenshots | DONE 2026-12-11 (phone run 9:56 active, 11/11 in range; tests, build, headless browser) |

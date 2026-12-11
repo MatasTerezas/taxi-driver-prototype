@@ -46,7 +46,7 @@ it. Dates are December 2026.
 | 3–4 | Garage shop and upgrades, then a progression rework (Lv0–5, escalating prices); art direction and the first Blender asset (the cab) |
 | 5–6 | Objective framework as data, timing logger, intro, O1–O10, tip types, traffic, headless bot runs |
 | 7–9 | Three rounds of design rework from my timed phone runs; town from CC0 kits; hero assets from Blender |
-| 10 | Last timing trim, iOS Safari review, repo hygiene, README, GitHub Pages |
+| 10–11 | Last timing trim, iOS Safari review, repo hygiene, README, GitHub Pages; errand names checked against where the stops can be |
 
 ## Blender MCP
 
@@ -85,8 +85,9 @@ rather than by hand, so a rebuild is one call and the result is reviewable as co
   situation through the `?debug` hooks and take screenshots: guidance arrows, storefronts, the fallback when a
   model file is missing, the WebGL 2 message, the production build under the Pages path. These use software
   rendering, so their fps was never reported.
-- **The phone was the ground truth.** My full timed runs (10:59, 10:05, 10:04, 10:21 active) drove the retunes.
-  The bots are a guide, not a player: in the last run I was about as fast as the perfect bot on most objectives
+- **The phone was the ground truth.** My full timed runs (10:59, 10:05, 10:04, 10:21 active) drove the retunes; the
+  final one took 9:56 with every objective in range.
+  The bots are a guide, not a player: in one run I was about as fast as the perfect bot on most objectives
   but 1.3–1.45 × slower on the drift and cake objectives, which the bots could not predict.
 
 ## What worked, what didn't
